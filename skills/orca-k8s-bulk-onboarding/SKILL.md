@@ -29,9 +29,9 @@ A single batch can freely mix all of these — this skill classifies every targe
 Before doing anything else, find out which of these the user actually needs:
 
 - **A one-time batch** — a fixed list of existing clusters to connect right now. Follow Steps 1–7 below.
-- **An ongoing pipeline** — their own CI, Terraform, or other automation creates clusters dynamically and needs the Connector wired into that process so each new cluster self-onboards without anyone running this skill again. In that case, don't loop installs yourself — point them at the **reusable Terraform module** in `k8s-tunnel-client/terraform/` (parameterized, no hardcoded cluster identity or credentials — see its `README.md`), with `is_undiscovered = true` (its default) so every cluster it creates self-registers. If they're not using Terraform, the same idea applies to whatever templates their pipeline already uses to install the chart: the one thing that must change is setting `isUndiscovered=true` (or `automation=true` on an older chart) on every install, since a cluster created by automation is — by definition — one Orca hasn't discovered yet. Mention that Terraform can't fan a single `helm_release` out across many real clusters in one apply (provider configs can't be parameterized per `for_each` instance) — the module's README covers the two supported patterns: static provider aliases for a known fleet, or invoking the module once per cluster from the pipeline itself for a dynamic one.
+- **An ongoing pipeline** — their own CI, Terraform, or other automation creates clusters dynamically and needs the Connector wired into that process so each new cluster self-onboards without anyone running this skill again. In that case, don't loop installs yourself — point them at your org's reusable Terraform module for this pattern (parameterized, no hardcoded cluster identity or credentials). **This skill doesn't ship or vendor that module** — confirm its current repo path and supported version with the platform/K8s team before pointing anyone at it; don't assume `k8s-tunnel-client/terraform/` resolves in every environment. Whatever module or template they end up using, set `is_undiscovered = true` (or `isUndiscovered=true` / `automation=true` on an older chart) **only when the cluster's cloud account isn't connected to Orca, or the cluster genuinely can't be discovered natively** — flagging an account-connected, discoverable cluster as undiscovered risks a duplicate entry once its scheduled scan finds it under its real identity (see Known Limitations: "Name collisions silently attach"). If they're not using Terraform, the same idea applies to whatever templates their pipeline already uses to install the chart. Mention that Terraform can't fan a single `helm_release` out across many real clusters in one apply (provider configs can't be parameterized per `for_each` instance) — a module built for this should support both static provider aliases for a known fleet, and invoking the module once per cluster from the pipeline itself for a dynamic one.
 
-A batch can also be mixed: resolve the fixed list now (Steps 1–7), and separately point an ongoing pipeline at the Terraform module for whatever it creates going forward.
+A batch can also be mixed: resolve the fixed list now (Steps 1–7), and separately point an ongoing pipeline at whatever Terraform module or template your org uses for this, for whatever it creates going forward.
 
 ## Prerequisites
 
@@ -114,6 +114,7 @@ curl -s "https://<your-orca-api-host>/api/cloudaccount?account_type=REGULAR" \
 From each entry, the field to use as `cloudVendorId` is `cloud_provider_id` (or `azure_subscription_id` specifically for an Azure/AKS target) — the display label is `name`, the provider is `cloud_provider`.
 
 - Only offer `REGULAR` accounts. Don't suggest a `TENANT` account (an Azure AD tenant root with no subscription of its own — the chart rejects it outright for AKS, and it's not a meaningful home for any cluster) or a `MANAGEMENT` account (an AWS Organizations payer account — technically accepted but not a meaningful home either).
+- Also skip any `REGULAR` account whose `cloud_provider` is `byoc` — `account_type` and `cloud_provider` are independent fields, so the `account_type=REGULAR` filter above doesn't exclude these on its own. BYOC accounts don't receive Kubernetes scan data, so a cluster attached there will show as connected in Step 6 but can never show scan results in Step 7.
 - If there's exactly one `REGULAR` account in the org, suggest it and let the user confirm rather than making them pick from a list of one.
 - If there are several, ask which one — a reasonable default to suggest is whichever account's cloud provider matches the cluster's actual infrastructure (e.g. a cluster running on AWS EC2 nodes maps more naturally under an AWS account than a GCP one), but always let the user override it.
 
@@ -139,19 +140,25 @@ curl -s "https://<your-orca-api-host>/api/tunnel/<tunnelId>/helm/install_cmd" \
 
 Read the `tunnelAddr` value out of that generated command and reuse it as-is for every cluster in the batch.
 
-**Treat this credential pair carefully** — it's shared across the whole batch, so a leak is more consequential than a single-cluster credential. Prefer the chart's `existingSecret` value over inline `--set tunnelId=... --set tunnelToken=...` so it never lands in shell history or `helm get values` output — create it once per target namespace before installing:
+**Treat this credential pair carefully** — it's shared across the whole batch, so a leak is more consequential than a single-cluster credential. Prefer the chart's `existingSecret` value over inline `--set tunnelId=... --set tunnelToken=...` so it never lands in shell history or `helm get values` output — create it once per target namespace before installing, reading the token interactively rather than passing it as a literal argument (a literal lands in shell history and is visible to every other process via `ps`):
 
 ```bash
 kubectl --context "<context>" create namespace orcasecurity --dry-run=client -o yaml | kubectl --context "<context>" apply -f -
-kubectl --context "<context>" -n orcasecurity create secret generic orca-tunnel-shared \
-  --from-literal=tunnelId="<tunnelId>" --from-literal=tunnelToken="<tunnelToken>"
+read -rs -p "Tunnel token: " TUNNEL_TOKEN && echo
+printf '%s' "$TUNNEL_TOKEN" | kubectl --context "<context>" -n orcasecurity \
+  create secret generic orca-tunnel-shared --dry-run=client \
+  --from-literal=tunnelId="<tunnelId>" --from-file=tunnelToken=/dev/stdin -o yaml \
+  | kubectl --context "<context>" apply -f -
+unset TUNNEL_TOKEN
 ```
+
+Applying declaratively like this is also idempotent — re-running it for a retried cluster (Step 5) updates the existing Secret instead of failing with "already exists" the way a plain `create` would on a second run.
 
 ### Step 5: Install the Connector Across the Batch
 
-Split the merged Connector batch into two groups before installing anything — they're handled differently:
+Split the merged Connector batch into groups before installing anything — split by **whether Orca already has a cluster id for the target**, not just by cloud-provider type. The bulk endpoint can only operate on clusters Orca already knows about; it has no way to register a cluster Orca has never seen, so an undiscovered managed cluster (situation 4, `cluster_type != k8s`) can't go through it no matter how the rest of the batch is grouped.
 
-**Non-self-managed clusters (cluster_type != k8s)** — call the bulk Helm script endpoint once with every such cluster's id, then run the returned script:
+**Already-discovered, non-self-managed clusters (cluster_type != k8s, with an existing Orca cluster id)** — call the bulk Helm script endpoint once with every such cluster's id, then run the returned script:
 
 ```bash
 curl -s -X POST "https://<your-orca-api-host>/api/tunnel/<tunnelId>/helm/bulk_install_script" \
@@ -166,14 +173,25 @@ bash orca_k8s_connector_bulk_install.sh
 
 Before touching any cluster, the script detects your local kubeconfig contexts (`kubectl config view`) and cross-checks them against what Orca knows per cluster (in particular its API server endpoint) to suggest or correct each cluster's `--kube-context` value, then prints a summary table and asks for approval — type `e` to manually edit any row's context (or, for the Terraform script, its auth mode) before proceeding, or `a` to abort with nothing applied. Only after approval does it loop `helm install` per cluster (each with a `--timeout 90s`, well short of Helm's own 5-minute default, so one stuck cluster — bad network, image pull failure, a tunnel-auth issue — can't stall every cluster after it in the batch), printing a per-cluster OK/FAIL summary at the end — it does not stop the batch on the first failure. Pass `-y`/`--yes` to accept all suggestions non-interactively (e.g. from CI), or `--no-detect` to skip the local kubeconfig lookup entirely. A cluster id that doesn't resolve to this organization, or that resolves to a self-managed cluster, is skipped and listed in a trailing comment rather than silently dropped — check that comment block against your intended batch before running.
 
-**Self-managed clusters (cluster_type == k8s), and any cluster needing a per-cluster flag the bulk script can't express (OpenShift, proxy, tolerations, `forceSelfManaged`)** — install individually. Prefer the single-cluster command endpoint over hand-typing:
+**Self-managed clusters that already have an Orca cluster id (cluster_type == k8s), and any discovered cluster needing a per-cluster flag the bulk script can't express (OpenShift, proxy, tolerations, `forceSelfManaged`)** — install individually. Prefer the single-cluster command endpoint over hand-typing:
 
 ```bash
 curl -s "https://<your-orca-api-host>/api/tunnel/<tunnelId>/helm/install_cmd?cluster_id=<id>" \
   -H "Authorization: Bearer $ORCA_API_TOKEN"
 ```
 
-append the flag(s) below, then run the returned command:
+**Situation-4 clusters (not discovered at all, or a situation-2 fallthrough with no matching cloud account) — managed or self-managed alike — have no existing cluster id to pass.** They can't go through the bulk endpoint above (nothing to put in `cluster_ids`), and `cluster_id=<id>` has nothing valid to reference either. Use the same endpoint's self-registration mode instead, keyed off the chosen cloud account (Step 3) rather than a cluster id:
+
+```bash
+curl -s "https://<your-orca-api-host>/api/tunnel/<tunnelId>/helm/install_cmd?is_self_managed=true&cloud_account_id=<cloudVendorId>" \
+  -H "Authorization: Bearer $ORCA_API_TOKEN"
+```
+
+This fills in the cloud account but leaves the region and cluster name as placeholders in the returned command — substitute the cluster's real values before running. **It also always records the cluster as self-managed (`cluster_type=k8s`)**, even when it's actually an undiscovered EKS/AKS/GKE cluster — there's no endpoint today that self-registers a cluster while preserving its true managed type. Tell the user this is happening rather than silently mis-tagging the cluster; if the real type matters for their reporting, flag it to the platform team as a follow-up instead of trying to work around it here.
+
+Whichever of the two commands above you use, **append `--kube-context <context>` yourself before running it** — unlike the bulk script, neither single-cluster command includes a kube-context, so without it the install runs against whatever context `kubectl` currently has active, not necessarily the cluster you intended.
+
+Append the flag(s) below to whichever command you used, then run it:
 
 - **Situation 4 (not discovered at all), or a situation-2 fallthrough with no matching cloud account:** add `--set isUndiscovered=true`. This requires chart `helm-k8s-tunnel` **v1.0.73+**; on an older chart version, use `--set automation=true` instead — it's the same flag under its older, less clear name, so either works, but prefer `isUndiscovered` on current chart versions since it says what it actually does.
 - **OpenShift target:** add `--set openshift=true` (and `--set openshiftSCC=<name>` only if it needs a non-default SCC — the chart defaults to `nonroot-v2`). Getting this wrong is silent: with `openshift=false` on an actual OpenShift cluster, the pod just fails admission with no obvious hint why (see `orca-k8s-connector-troubleshoot`, Category 14).
@@ -181,7 +199,7 @@ append the flag(s) below, then run the returned command:
 - **Tainted/dedicated node pools:** add `--set "tolerations[0].key=..." --set "tolerations[0].operator=..." --set "tolerations[0].value=..." --set "tolerations[0].effect=..."` (repeat the index for more than one toleration).
 - **A managed cluster (EKS/AKS/GKE) that should be treated as self-managed:** add `--set forceSelfManaged=true`.
 
-Record the exit code and `helm install` output for every cluster — don't stop the batch on the first failure, keep going and collect results for all of them. A given cluster's install failure (RBAC, image pull, bad parameter, resource constraints, etc.) is exactly the territory `orca-k8s-connector-troubleshoot` covers in depth; hand that cluster's error off to it rather than re-deriving a fix here. Re-running the install for just the clusters that failed is safe — it reuses the same tunnel credential and the same per-cluster identity, so it won't create a duplicate tunnel or double-register a cluster that already succeeded.
+Record the exit code and `helm install` output for every cluster — don't stop the batch on the first failure, keep going and collect results for all of them. A given cluster's install failure (RBAC, image pull, bad parameter, resource constraints, etc.) is exactly the territory `orca-k8s-connector-troubleshoot` covers in depth; hand that cluster's error off to it rather than re-deriving a fix here. **If this cluster fell back to the Connector after a native fix was blocked or declined (a situation-2 fallthrough), say so explicitly in the handoff** — that skill's guidance for a public cluster running the Connector is to remove it and let native take over, which is the wrong move for a cluster that's on the Connector specifically because native didn't work; without stating that context, the handoff reads like an ordinary public-cluster case. Re-running the install for just the clusters that failed is safe — it reuses the same tunnel credential and the same per-cluster identity, so it won't create a duplicate tunnel or double-register a cluster that already succeeded.
 
 ### Step 6: Verify Each Connector-Path Cluster Came Online
 
@@ -225,13 +243,18 @@ Anything not cleanly resolved needs a follow-up — retry the install (Step 5), 
 - **Both bulk endpoints (`/helm/bulk_install_script` and `/terraform/bulk_install_script`) now return a single bash script**, not a zip or a bare `.tf` file. The Terraform one wraps a multi-cluster Terraform configuration (one aliased provider pair + `helm_release` per cluster, matching the "static provider aliases" pattern the Terraform module's `README.md` documents for a fixed fleet) and, before running `terraform apply`, goes through the same local-kubeconfig-detection → summary-table → approve/edit flow described in Step 5. Its `auth_mode` body field defaults to `auto`, which picks `cloud_native` per cluster where supported (EKS/AKS/GKE, and for AKS only when `resource_group_name` is known) and `kube_context` otherwise — nothing is excluded under `auto`. Pass `auth_mode=kube_context` to force kube-context for every cluster, or the strict `auth_mode=cloud_native` to force cloud-native and exclude (with a reason) anything that can't do it. Helm has no cloud-native mode (kube-context only).
 - **Both bulk endpoints cap `cluster_ids` at 200 per call** (`min_length=1, max_length=200` — anything outside that range is a 400 before any cluster lookup runs). This is deliberate: the whole batch is rendered synchronously in one request, sized for a batch a person is about to review and apply, not a scripted mass-registration call. A batch over 200 needs to be chunked into multiple calls (same `tunnelId` reused across chunks, per Step 4/5).
 - **The bulk Helm install loop uses `--timeout 90s` per cluster**, not Helm's own 5-minute `--wait` default. This is specific to the bulk endpoint (the single-cluster `helm/install_cmd` command has no such timeout — still Helm's 5m default) and exists because a bulk loop makes one stuck cluster's cost multiply across everything after it in the batch; 90s is sized to comfortably clear a normal pull/readiness while still bounding a genuinely broken cluster. A cluster that doesn't reach readiness in 90s reports `FAIL` and the loop moves on — that's expected, not a bug, and doesn't need `orca-k8s-connector-troubleshoot` unless the same cluster keeps failing after a retry.
+- **No endpoint self-registers an undiscovered cluster while preserving its true managed type.** A situation-4 EKS/AKS/GKE cluster has to go through the self-managed registration call (`is_self_managed=true&cloud_account_id=...`, Step 5) and gets recorded as `cluster_type=k8s` regardless of its real infrastructure — there's no API path today that keeps the real type for a cluster Orca hasn't discovered yet.
+- **Only the bulk script adds `--kube-context` for you.** The single-cluster `helm/install_cmd` command never includes it, whether called with `cluster_id` or in self-registration mode — add `--kube-context <context>` yourself before running an individually-generated command, or it installs against whatever context is currently active.
+- **`account_type=REGULAR` doesn't exclude BYOC-provider accounts.** `cloud_provider` and `account_type` are independent fields, so Step 3's account list can include a BYOC account unless you filter it out yourself — those accounts don't receive Kubernetes scan data, so a cluster attached there connects but never shows scan results.
+- **A handoff to `orca-k8s-connector-troubleshoot` needs the public-fallback context stated explicitly.** That skill's guidance for a public cluster running the Connector is to remove it and let native take over — correct for an ordinary public cluster, wrong for one that's on the Connector because native was already tried and blocked or declined. State that explicitly when handing off (Step 5); the companion skill has no category that asks for it.
+- **The CI/Terraform module reference in this skill is illustrative, not a resolved path.** Confirm your org's actual module location and version with the platform team before pointing anyone at `k8s-tunnel-client/terraform/` — it isn't guaranteed to exist in every environment.
 
 ## Reference Docs
 
 - [Connecting Clusters Using Kubernetes Connector](https://docs.orcasecurity.io/docs/connecting-clusters-using-kubernetes-connector) — install steps, self-managed cluster identifier formats.
 - [Delete a specific K8s cluster](https://docs.orcasecurity.io/docs/en/delete-specific-k8-cluster) — self-service cleanup if a cluster ends up with a duplicate/stale entry.
 - Per-tenant API reference (Settings → API) — exact schema for `/tunnel`, `/organization/k8s_clusters`, `/cloudaccount`, `/cloudaccount/<id>/k8s_cluster/<id>/connection_errors`, and `/cloudaccount/<id>/discovery/k8s_cluster` (the on-demand native re-check used in Step 2).
-- `k8s-tunnel-client/terraform/` — the reusable, parameterized Terraform module for CI/Terraform-driven onboarding (see its `README.md` for single-cluster and multi-cluster usage).
+- Your org's reusable, parameterized Terraform module for CI/Terraform-driven onboarding, if one exists — confirm the current repo path and supported version with the platform/K8s team rather than assuming `k8s-tunnel-client/terraform/` resolves; this skill doesn't ship or vendor that module.
 - `orca-k8s-connector-troubleshoot` — the companion skill for diagnosing any individual cluster's install/connectivity failure, or a dropped (`connector_disconnected`) tunnel.
 
 ## Implementation Notes
@@ -242,4 +265,4 @@ Anything not cleanly resolved needs a follow-up — retry the install (Step 5), 
 4. **Ask about OpenShift and proxy up front (Step 1), not after a failed install.** Both failure modes in Step 5 are silent and easy to misdiagnose as something else.
 5. **This skill owns triage and fan-out, not individual diagnosis.** When a specific cluster's `helm install` fails, or a tunnel shows `connector_disconnected`, defer to `orca-k8s-connector-troubleshoot`'s failure categories instead of duplicating them here.
 6. **Prefer `existingSecret` over inline `--set tunnelId=.../tunnelToken=...`** in the loop — this credential is shared across the whole batch, so keeping it out of shell history and `helm get values` output matters more here than in a single-cluster install.
-7. **For CI/Terraform-driven onboarding, point to the module, don't re-implement the loop.** The reusable Terraform module already handles per-cluster parameterization correctly — don't hand-roll an equivalent `helm_release` block inline when the module covers the case.
+7. **For CI/Terraform-driven onboarding, prefer pointing to your org's existing module over hand-rolling the loop.** If a reusable module is available and its location is confirmed, it already handles per-cluster parameterization correctly — don't hand-roll an equivalent `helm_release` block inline. If none is confirmed to exist in the user's environment, say so rather than inventing a path, and fall back to the per-cluster `isUndiscovered`/`automation` guidance above.
