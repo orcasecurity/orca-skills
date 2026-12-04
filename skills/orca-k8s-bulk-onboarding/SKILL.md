@@ -149,9 +149,10 @@ The generated command contains the tunnel token, so it goes to an owner-only fil
 
 ```bash
 TOKEN_FILE="$(mktemp)"
-jq -j '<token field>' "$TUNNEL_JSON" > "$TOKEN_FILE"   # -j: no trailing newline in the token
-# An empty token would be applied silently and, on a retry, overwrite a working Secret
-grep -q . "$TOKEN_FILE" || { echo "tunnel token is empty, not creating the Secret" >&2; exit 1; }
+# -j: no trailing newline; -e and "// empty": fail instead of writing the string "null" for a missing field.
+# An empty token would be applied silently and, on a retry, overwrite a working Secret.
+jq -je '<token field> // empty' "$TUNNEL_JSON" > "$TOKEN_FILE" && grep -q . "$TOKEN_FILE" \
+  || { echo "tunnel token missing or empty in the response, not creating the Secret" >&2; exit 1; }
 ```
 
 Then, for each cluster on the Connector path, create the Secret in the namespace the install will use (`orcasecurity` below; if the generated install command uses a different `--namespace`, create it there instead, because `existingSecret` must live in the release's own namespace):
