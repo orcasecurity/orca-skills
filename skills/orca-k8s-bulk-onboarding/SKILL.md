@@ -125,13 +125,16 @@ Record the chosen account's `cloud_provider_id`/`azure_subscription_id` as that 
 For the merged list of clusters that need the Connector (situations 3, 4, and any situation-2 fallthrough), create a single tunnel in self-discovery mode — the same API call Cluster Management's "Connect Kubernetes Cluster → Self-managed" flow makes under the hood:
 
 ```bash
-curl -s -X POST "https://<your-orca-api-host>/api/tunnel" \
+umask 077
+TUNNEL_JSON="$(mktemp)"
+curl -fsS -X POST "https://<your-orca-api-host>/api/tunnel" \
   -H "Authorization: Bearer $ORCA_API_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"name": "bulk-onboarding-'"$(date +%Y%m%d)"'", "discovery_mode": "self", "targets_type": "k8s"}'
+  -d '{"name": "bulk-onboarding-'"$(date +%Y%m%d)"'", "discovery_mode": "self", "targets_type": "k8s"}' \
+  -o "$TUNNEL_JSON"
 ```
 
-Capture the tunnel id and secret from the response (field names may vary slightly by API version — check your tenant's API reference under Settings → API if the shape looks different). Then fetch the ready-made single-cluster install command for this tunnel:
+The response holds the tunnel id and its secret token. It goes to an owner-only file instead of the terminal so the token never shows up in output or in your context; read only the id from it (`jq -r` on the id field). Field names may vary slightly by API version — check your tenant's API reference under Settings → API if the shape looks different. Then fetch the ready-made single-cluster install command for this tunnel:
 
 ```bash
 curl -s "https://<your-orca-api-host>/api/tunnel/<tunnelId>/helm/install_cmd" \
@@ -140,19 +143,25 @@ curl -s "https://<your-orca-api-host>/api/tunnel/<tunnelId>/helm/install_cmd" \
 
 Read the `tunnelAddr` value out of that generated command and reuse it as-is for every cluster in the batch.
 
-**Treat this credential pair carefully** — it's shared across the whole batch, so a leak is more consequential than a single-cluster credential. Prefer the chart's `existingSecret` value over inline `--set tunnelId=... --set tunnelToken=...` so it never lands in shell history or `helm get values` output — create it once per target namespace before installing, reading the token interactively rather than passing it as a literal argument (a literal lands in shell history and is visible to every other process via `ps`):
+**Treat this credential pair carefully** — it's shared across the whole batch, so a leak is more consequential than a single-cluster credential. Put it in a Kubernetes Secret on each target cluster and install with the chart's `existingSecret` value (Step 5) instead of inline `--set tunnelId=... --set tunnelToken=...`, so the token never lands in shell history, `ps` output, or `helm get values`. Don't prompt for the token with `read` either: the shell an agent runs commands in isn't interactive, so `read` returns an empty string. Extract the token from the saved response straight into a file instead:
+
+```bash
+TOKEN_FILE="$(mktemp)"
+jq -r '<token field>' "$TUNNEL_JSON" > "$TOKEN_FILE"
+# An empty token would be applied silently and, on a retry, overwrite a working Secret
+grep -q . "$TOKEN_FILE" || { echo "tunnel token is empty, not creating the Secret" >&2; exit 1; }
+```
+
+Then, for each cluster on the Connector path, create the Secret in the namespace the install will use (`orcasecurity` below; if the generated install command uses a different `--namespace`, create it there instead, because `existingSecret` must live in the release's own namespace):
 
 ```bash
 kubectl --context "<context>" create namespace orcasecurity --dry-run=client -o yaml | kubectl --context "<context>" apply -f -
-read -rs -p "Tunnel token: " TUNNEL_TOKEN && echo
-printf '%s' "$TUNNEL_TOKEN" | kubectl --context "<context>" -n orcasecurity \
-  create secret generic orca-tunnel-shared --dry-run=client \
-  --from-literal=tunnelId="<tunnelId>" --from-file=tunnelToken=/dev/stdin -o yaml \
+kubectl --context "<context>" -n orcasecurity create secret generic orca-tunnel-shared --dry-run=client \
+  --from-literal=tunnelId="<tunnelId>" --from-file=tunnelToken="$TOKEN_FILE" -o yaml \
   | kubectl --context "<context>" apply -f -
-unset TUNNEL_TOKEN
 ```
 
-Applying declaratively like this is also idempotent — re-running it for a retried cluster (Step 5) updates the existing Secret instead of failing with "already exists" the way a plain `create` would on a second run.
+Applying declaratively like this is idempotent — re-running it for a retried cluster (Step 5) updates the existing Secret instead of failing with "already exists" the way a plain `create` would on a second run. When the batch is finished, delete both files: `rm -f "$TOKEN_FILE" "$TUNNEL_JSON"`.
 
 ### Step 5: Install the Connector Across the Batch
 
@@ -161,15 +170,18 @@ Split the merged Connector batch into groups before installing anything — spli
 **Already-discovered, non-self-managed clusters (cluster_type != k8s, with an existing Orca cluster id)** — call the bulk Helm script endpoint once with every such cluster's id, then run the returned script:
 
 ```bash
-curl -s -X POST "https://<your-orca-api-host>/api/tunnel/<tunnelId>/helm/bulk_install_script" \
+curl -fsS -X POST "https://<your-orca-api-host>/api/tunnel/<tunnelId>/helm/bulk_install_script" \
   -H "Authorization: Bearer $ORCA_API_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"cluster_ids": ["<id-1>", "<id-2>", "..."]}' \
   -o orca_k8s_connector_bulk_install.sh
+# read the script before running it
 bash orca_k8s_connector_bulk_install.sh
 ```
 
 `cluster_ids` is capped at 200 per call (both bulk endpoints reject more with a 400 — see Known Limitations). For a batch bigger than that, chunk `cluster_ids` into groups of ≤200 and call the endpoint once per chunk — reuse the same `tunnelId` across chunks, it's safe to do (Step 4).
+
+The script stops to ask you to approve or edit each cluster's kube-context before it installs anything, and an agent's shell can't answer that prompt. Hand the script to the user to run in their own terminal. Don't add `-y` to get past the prompt: that skips the only check that each cluster id is paired with the right kube-context. The script also carries the tunnel credentials, so if its `helm install` lines pass `tunnelId`/`tunnelToken` inline, switch them to `--set existingSecret=orca-tunnel-shared` (Step 4) before running, or tell the user the token will appear in `helm get values`, and delete the script once the batch is done.
 
 Before touching any cluster, the script detects your local kubeconfig contexts (`kubectl config view`) and cross-checks them against what Orca knows per cluster (in particular its API server endpoint) to suggest or correct each cluster's `--kube-context` value, then prints a summary table and asks for approval — type `e` to manually edit any row's context (or, for the Terraform script, its auth mode) before proceeding, or `a` to abort with nothing applied. Only after approval does it loop `helm install` per cluster (each with a `--timeout 90s`, well short of Helm's own 5-minute default, so one stuck cluster — bad network, image pull failure, a tunnel-auth issue — can't stall every cluster after it in the batch), printing a per-cluster OK/FAIL summary at the end — it does not stop the batch on the first failure. Pass `-y`/`--yes` to accept all suggestions non-interactively (e.g. from CI), or `--no-detect` to skip the local kubeconfig lookup entirely. A cluster id that doesn't resolve to this organization, or that resolves to a self-managed cluster, is skipped and listed in a trailing comment rather than silently dropped — check that comment block against your intended batch before running.
 
@@ -189,7 +201,7 @@ curl -s "https://<your-orca-api-host>/api/tunnel/<tunnelId>/helm/install_cmd?is_
 
 This fills in the cloud account but leaves the region and cluster name as placeholders in the returned command — substitute the cluster's real values before running. **It also always records the cluster as self-managed (`cluster_type=k8s`)**, even when it's actually an undiscovered EKS/AKS/GKE cluster — there's no endpoint today that self-registers a cluster while preserving its true managed type. Tell the user this is happening rather than silently mis-tagging the cluster; if the real type matters for their reporting, flag it to the platform team as a follow-up instead of trying to work around it here.
 
-Whichever of the two commands above you use, **append `--kube-context <context>` yourself before running it** — unlike the bulk script, neither single-cluster command includes a kube-context, so without it the install runs against whatever context `kubectl` currently has active, not necessarily the cluster you intended.
+Whichever of the two commands above you use, **remove its inline `--set tunnelId=...` and `--set tunnelToken=...` flags and add `--set existingSecret=orca-tunnel-shared`** (the Secret from Step 4, which must be in that release's namespace), and **append `--kube-context <context>` yourself before running it** — unlike the bulk script, neither single-cluster command includes a kube-context, so without it the install runs against whatever context `kubectl` currently has active, not necessarily the cluster you intended.
 
 Append the flag(s) below to whichever command you used, then run it:
 
@@ -199,7 +211,7 @@ Append the flag(s) below to whichever command you used, then run it:
 - **Tainted/dedicated node pools:** add `--set "tolerations[0].key=..." --set "tolerations[0].operator=..." --set "tolerations[0].value=..." --set "tolerations[0].effect=..."` (repeat the index for more than one toleration).
 - **A managed cluster (EKS/AKS/GKE) that should be treated as self-managed:** add `--set forceSelfManaged=true`.
 
-Record the exit code and `helm install` output for every cluster — don't stop the batch on the first failure, keep going and collect results for all of them. A given cluster's install failure (RBAC, image pull, bad parameter, resource constraints, etc.) is exactly the territory `orca-k8s-connector-troubleshoot` covers in depth; hand that cluster's error off to it rather than re-deriving a fix here. **If this cluster fell back to the Connector after a native fix was blocked or declined (a situation-2 fallthrough), say so explicitly in the handoff** — that skill's guidance for a public cluster running the Connector is to remove it and let native take over, which is the wrong move for a cluster that's on the Connector specifically because native didn't work; without stating that context, the handoff reads like an ordinary public-cluster case. Re-running the install for just the clusters that failed is safe — it reuses the same tunnel credential and the same per-cluster identity, so it won't create a duplicate tunnel or double-register a cluster that already succeeded.
+Record the exit code and `helm install` output for every cluster — don't stop the batch on the first failure, keep going and collect results for all of them. A given cluster's install failure (RBAC, image pull, bad parameter, resource constraints, etc.) is exactly the territory `orca-k8s-connector-troubleshoot` covers in depth; hand that cluster's error off to it rather than re-deriving a fix here. **If this cluster fell back to the Connector after a native fix was blocked or declined (a situation-2 fallthrough), say so explicitly in the handoff** — that skill's guidance for a public cluster running the Connector is to remove it and let native take over, which is the wrong move for a cluster that's on the Connector specifically because native didn't work; without stating that context, the handoff reads like an ordinary public-cluster case. To retry a cluster that failed, run the same command with `helm upgrade --install` in place of `helm install` (same release name and values), or `helm uninstall orca-tunnel` on that cluster first: a failed attempt usually leaves the release behind, and a second plain `helm install` then fails with "cannot re-use a name that is still in use". A retry reuses the same tunnel credential and the same per-cluster identity, so it won't create a duplicate tunnel or double-register a cluster that already succeeded.
 
 ### Step 6: Verify Each Connector-Path Cluster Came Online
 
@@ -264,5 +276,5 @@ Anything not cleanly resolved needs a follow-up — retry the install (Step 5), 
 3. **Don't let self-managed clusters silently fail on a missing cloud account.** Step 3 isn't optional for situation-4 clusters — `handle_k8s_tunnel` rejects with "cloud_account not found" if `cloudVendorId` doesn't resolve to a real account, which looks like a generic install failure if you haven't walked through account selection first.
 4. **Ask about OpenShift and proxy up front (Step 1), not after a failed install.** Both failure modes in Step 5 are silent and easy to misdiagnose as something else.
 5. **This skill owns triage and fan-out, not individual diagnosis.** When a specific cluster's `helm install` fails, or a tunnel shows `connector_disconnected`, defer to `orca-k8s-connector-troubleshoot`'s failure categories instead of duplicating them here.
-6. **Prefer `existingSecret` over inline `--set tunnelId=.../tunnelToken=...`** in the loop — this credential is shared across the whole batch, so keeping it out of shell history and `helm get values` output matters more here than in a single-cluster install.
+6. **Use `existingSecret` instead of inline `--set tunnelId=.../tunnelToken=...`** in the loop (Step 4 creates the Secret, Step 5 says where to swap the flags) — this credential is shared across the whole batch, so keeping it out of shell history and `helm get values` output matters more here than in a single-cluster install.
 7. **For CI/Terraform-driven onboarding, prefer pointing to your org's existing module over hand-rolling the loop.** If a reusable module is available and its location is confirmed, it already handles per-cluster parameterization correctly — don't hand-roll an equivalent `helm_release` block inline. If none is confirmed to exist in the user's environment, say so rather than inventing a path, and fall back to the per-cluster `isUndiscovered`/`automation` guidance above.
