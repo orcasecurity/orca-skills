@@ -137,17 +137,19 @@ curl -fsS -X POST "https://<your-orca-api-host>/api/tunnel" \
 The response holds the tunnel id and its secret token. It goes to an owner-only file instead of the terminal so the token never shows up in output or in your context; read only the id from it (`jq -r` on the id field). Field names may vary slightly by API version — check your tenant's API reference under Settings → API if the shape looks different. Then fetch the ready-made single-cluster install command for this tunnel:
 
 ```bash
-curl -s "https://<your-orca-api-host>/api/tunnel/<tunnelId>/helm/install_cmd" \
-  -H "Authorization: Bearer $ORCA_API_TOKEN"
+CMD_FILE="$(mktemp)"
+curl -fsS "https://<your-orca-api-host>/api/tunnel/<tunnelId>/helm/install_cmd" \
+  -H "Authorization: Bearer $ORCA_API_TOKEN" -o "$CMD_FILE"
+grep -o 'tunnelAddr=[^ ]*' "$CMD_FILE"
 ```
 
-Read the `tunnelAddr` value out of that generated command and reuse it as-is for every cluster in the batch.
+The generated command contains the tunnel token, so it goes to an owner-only file and only the `tunnelAddr` value is printed from it — never `cat` the file. Reuse that `tunnelAddr` as-is for every cluster in the batch.
 
 **Treat this credential pair carefully** — it's shared across the whole batch, so a leak is more consequential than a single-cluster credential. Put it in a Kubernetes Secret on each target cluster and install with the chart's `existingSecret` value (Step 5) instead of inline `--set tunnelId=... --set tunnelToken=...`, so the token never lands in shell history, `ps` output, or `helm get values`. Don't prompt for the token with `read` either: the shell an agent runs commands in isn't interactive, so `read` returns an empty string. Extract the token from the saved response straight into a file instead:
 
 ```bash
 TOKEN_FILE="$(mktemp)"
-jq -r '<token field>' "$TUNNEL_JSON" > "$TOKEN_FILE"
+jq -j '<token field>' "$TUNNEL_JSON" > "$TOKEN_FILE"   # -j: no trailing newline in the token
 # An empty token would be applied silently and, on a retry, overwrite a working Secret
 grep -q . "$TOKEN_FILE" || { echo "tunnel token is empty, not creating the Secret" >&2; exit 1; }
 ```
@@ -175,7 +177,7 @@ curl -fsS -X POST "https://<your-orca-api-host>/api/tunnel/<tunnelId>/helm/bulk_
   -H "Content-Type: application/json" \
   -d '{"cluster_ids": ["<id-1>", "<id-2>", "..."]}' \
   -o orca_k8s_connector_bulk_install.sh
-# read the script before running it
+# the user reviews and runs this script in their own terminal; it contains the tunnel token
 bash orca_k8s_connector_bulk_install.sh
 ```
 
@@ -188,20 +190,22 @@ Before touching any cluster, the script detects your local kubeconfig contexts (
 **Self-managed clusters that already have an Orca cluster id (cluster_type == k8s), and any discovered cluster needing a per-cluster flag the bulk script can't express (OpenShift, proxy, tolerations, `forceSelfManaged`)** — install individually. Prefer the single-cluster command endpoint over hand-typing:
 
 ```bash
-curl -s "https://<your-orca-api-host>/api/tunnel/<tunnelId>/helm/install_cmd?cluster_id=<id>" \
-  -H "Authorization: Bearer $ORCA_API_TOKEN"
+CMD_FILE="$(mktemp)"
+curl -fsS "https://<your-orca-api-host>/api/tunnel/<tunnelId>/helm/install_cmd?cluster_id=<id>" \
+  -H "Authorization: Bearer $ORCA_API_TOKEN" -o "$CMD_FILE"
 ```
 
 **Situation-4 clusters (not discovered at all, or a situation-2 fallthrough with no matching cloud account) — managed or self-managed alike — have no existing cluster id to pass.** They can't go through the bulk endpoint above (nothing to put in `cluster_ids`), and `cluster_id=<id>` has nothing valid to reference either. Use the same endpoint's self-registration mode instead, keyed off the chosen cloud account (Step 3) rather than a cluster id:
 
 ```bash
-curl -s "https://<your-orca-api-host>/api/tunnel/<tunnelId>/helm/install_cmd?is_self_managed=true&cloud_account_id=<cloudVendorId>" \
-  -H "Authorization: Bearer $ORCA_API_TOKEN"
+CMD_FILE="$(mktemp)"
+curl -fsS "https://<your-orca-api-host>/api/tunnel/<tunnelId>/helm/install_cmd?is_self_managed=true&cloud_account_id=<cloudVendorId>" \
+  -H "Authorization: Bearer $ORCA_API_TOKEN" -o "$CMD_FILE"
 ```
 
 This fills in the cloud account but leaves the region and cluster name as placeholders in the returned command — substitute the cluster's real values before running. **It also always records the cluster as self-managed (`cluster_type=k8s`)**, even when it's actually an undiscovered EKS/AKS/GKE cluster — there's no endpoint today that self-registers a cluster while preserving its true managed type. Tell the user this is happening rather than silently mis-tagging the cluster; if the real type matters for their reporting, flag it to the platform team as a follow-up instead of trying to work around it here.
 
-Whichever of the two commands above you use, **remove its inline `--set tunnelId=...` and `--set tunnelToken=...` flags and add `--set existingSecret=orca-tunnel-shared`** (the Secret from Step 4, which must be in that release's namespace), and **append `--kube-context <context>` yourself before running it** — unlike the bulk script, neither single-cluster command includes a kube-context, so without it the install runs against whatever context `kubectl` currently has active, not necessarily the cluster you intended.
+Both commands save the generated `helm` command to an owner-only file because it contains the tunnel token. Make every change below to that file with `sed` instead of printing it, run it with `bash "$CMD_FILE"`, and delete it afterwards. Whichever of the two commands above you use, **remove its inline `--set tunnelId=...` and `--set tunnelToken=...` flags and add `--set existingSecret=orca-tunnel-shared`** (the Secret from Step 4, which must be in that release's namespace), and **append `--kube-context <context>` yourself before running it** — unlike the bulk script, neither single-cluster command includes a kube-context, so without it the install runs against whatever context `kubectl` currently has active, not necessarily the cluster you intended.
 
 Append the flag(s) below to whichever command you used, then run it:
 
