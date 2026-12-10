@@ -1,0 +1,221 @@
+---
+name: orca-pqc-posture
+description: One-screen post-quantum cryptography exposure report — quantum-vulnerable assets, PQC framework score, open PQC alerts, and what needs fixing. Use whenever the user asks about post-quantum readiness, quantum risk, PQC, "harvest now decrypt later", weak or legacy crypto exposure, CBOM, or asks "what's our post-quantum exposure" / "are we quantum-safe" / "how much RSA do we still have" — even if they never say the words "post-quantum".
+trigger: When user asks about post-quantum cryptography exposure, quantum readiness, PQC posture, quantum-vulnerable assets, "are we quantum safe", "what's our PQC exposure", "post-quantum readiness", "harvest now decrypt later", "which assets use RSA/ECC", "weak crypto inventory", "crypto bill of materials", "CBOM", or the PQC compliance framework score
+---
+
+# Orca PQC Posture Skill
+
+Answers the question a customer actually asks: **"What's our post-quantum crypto exposure?"**
+
+The deliverable is **one screen of plain text in chat** — where you stand, what to fix first, what to do next. Every number carries a link back into Orca so the reader can verify it rather than take your word for it. Nothing else: no files, no charts, no per-account breakdown.
+
+The discipline that makes this skill useful is restraint. A PQC conversation can sprawl into algorithm inventories and migration theory; the customer wants to know whether they have a problem, how big it is, and where to start. Resist the pull to expand.
+
+## Usage
+
+```
+/orca-pqc-posture
+```
+
+Or natural language:
+- "what's our post-quantum crypto exposure?"
+- "are we quantum-safe?"
+- "PQC readiness report"
+- "how much RSA-2048 do we still have?"
+- "show me our quantum-vulnerable assets"
+
+## Core Facts
+
+These are stable properties of the Orca data model — rely on them rather than rediscovering them:
+
+- **`PqcImpact`** is the field that classifies an asset's quantum exposure. Its values are exactly **`Vulnerable`**, **`Weakened`**, **`Resistant`**. There is no fourth value; an asset Orca has no crypto visibility into simply has no `PqcImpact`. Those three strings are the **API values** — query with them exactly. On screen they are labelled *quantum-vulnerable*, *quantum-weakened* and *quantum-resistant*, because a bare "Weakened" next to a quantum heading reads as a general weakness rating rather than a statement about quantum exposure.
+- **Crypto fields on assets**: `Algorithm`, `KeyLength`, `AlgorithmKeyLength`.
+- **PQC alerts** are identified by the label **`PQC`**.
+- **CBOM** (crypto bill of materials) is a **UI view over these same fields**. There is no CBOM MCP tool and none is needed — link to the CBOM page in Section 3 rather than trying to read or rebuild it.
+
+## Tool Discipline
+
+Which tool you reach for decides whether the numbers are right.
+
+**`run_svl_query` for every number in the report.** It takes a structured SVL query plus `limit` (1-200), `offset`, `order_by`, and `group_by`. It is exact and it is countable, which is what a posture number has to be.
+
+```
+run_svl_query:
+  query: {"type":"object_set","models":["Inventory"],
+          "with":{"key":"PqcImpact","values":["Vulnerable"],"type":"str","operator":"in"}}
+  limit: 1
+```
+
+**`discovery_search` only when the user types their own free-text question** ("which of our load balancers still use RSA-1024?"). It is natural-language and capped at 50 results, so it samples rather than counts. Never source a headline number from it — a sampled count rendered as a posture metric is the single worst failure mode this skill has, because it looks authoritative and is wrong.
+
+**Compliance tools** — `get_enabled_compliance_frameworks` and `get_compliance_framework_control_tests` — for the framework score and the failing controls behind Section 2.
+
+### Match PQC frameworks by name, never by ID — and report every one
+
+The framework shipping today is **"Orca for Post Quantum Cryptography"** (v1.0.0, 5 sections). More are planned — NIST PQC, the EU Cyber Resilience Act — so resolve frameworks from `get_enabled_compliance_frameworks` by matching their **name** case-insensitively against PQC signals (`post quantum`, `post-quantum`, `pqc`, `quantum`). A hardcoded ID silently reports on the wrong framework the day a second one ships.
+
+**Match may return several frameworks, and every one of them is reported.** Treat the result as a list, never as a single framework. Section 1 gets a score line per framework; Section 2 gets a failing-control list per framework. The customer enabled each one deliberately — a tenant running both the Orca PQC framework and NIST PQC is tracking two different sets of obligations, and collapsing them to one headline score hides work they are accountable for.
+
+Do not rank one framework above another or pick a "primary". List them in the order the API returns them.
+
+## Processing Logic
+
+### Step 1: Gather (run in parallel)
+
+These three are independent — issue them in one batch.
+
+**Query 1: Enabled frameworks** — to find the PQC framework and its score.
+```
+get_enabled_compliance_frameworks:
+  (no filters)
+```
+
+**Query 2: Inventory by quantum impact** — one grouped call returns all three buckets, which is both cheaper and internally consistent (three separate filtered counts can be taken at different moments and disagree).
+```
+run_svl_query:
+  query: {"type":"object_set","models":["Inventory"],
+          "with":{"key":"PqcImpact","values":["Vulnerable","Weakened","Resistant"],
+                  "type":"str","operator":"in"}}
+  group_by: "PqcImpact"
+```
+
+**Query 3: Open PQC alerts by severity** — filtered to the `PQC` label, grouped by risk.
+```
+run_svl_query:
+  query: {"type":"object_set","models":["Alert"],
+          "with":{"key":"Labels","values":["PQC"],"type":"str","operator":"in"}}
+  group_by: "RiskLevel"
+```
+
+> **Verify the key names rather than trusting them.** The label and risk-level keys on `Alert` vary by tenant schema version. If a grouped query errors on an unknown key or returns an empty group set, retry ungrouped to get the total, and derive severity a second way rather than reporting a shape you didn't get. **Never render a failed or errored query as `0`.** "0 open PQC alerts" and "the alert query didn't run" look identical on screen and mean opposite things — print `—` with a one-line note instead. A posture report's whole value is that its numbers are trustworthy.
+
+### Step 2: Failing controls for Section 2
+
+Once Query 1 resolves the PQC frameworks, call this **once per framework**, all in parallel:
+```
+get_compliance_framework_control_tests:
+  framework_id: <each resolved PQC framework id>
+  filters:
+    status: "fail"
+```
+
+Section 2 is grouped by framework, each group carrying its own count, so the customer can see which obligation each item belongs to.
+
+**The same underlying weakness can fail a control in more than one framework.** Say the grand total counts control failures rather than distinct pieces of work, and where the same fix clears controls in several frameworks, note it on the line — that is good news worth surfacing, and it stops a customer reading overlapping totals as twice the migration.
+
+Order the failing controls by, in order:
+
+1. **Exposure** — internet-facing beats internal. A quantum-vulnerable key on a public endpoint is harvestable today by an adversary storing traffic for later decryption; the same key on an internal service is not. This is the "harvest now, decrypt later" threat and it is the reason PQC is urgent rather than theoretical, so it dominates the ranking.
+2. **Severity and weakness of the algorithm** — RSA-1024 and TLS 1.0/1.1 outrank RSA-2048; something already weak classically is not merely a future problem.
+3. **Asset count** — a control failing broadly indicates a systemic default worth one policy fix rather than many individual ones.
+
+Ranking decides the **order** the controls are listed in, not which ones are shown. **List every failing control, not a top-N sample.** A customer asking about PQC exposure is scoping a migration programme; a truncated list understates the work and they cannot plan or budget against it. State the total above the list so the size of the job is explicit.
+
+Keep each control to **one line** so a long list stays readable — the one-screen goal applies to Section 1, which is the summary; Section 2 is as long as the remediation work actually is.
+
+If the response is paged or you cannot render every control for any reason, say so on its own line with the number omitted (`… and 24 more — <link to the full list>`). Silently ending a list is the same failure as reporting a broken query as zero: the reader cannot tell a short list from a complete one.
+
+Write each as a concrete, countable sentence naming the algorithm, the count and the asset type — "RSA-1024 keys on 23 internet-facing load balancers", not "weak key lengths detected". The customer has to be able to hand the line to an engineer and have them know what to open.
+
+### Step 3: Links
+
+Every number in Sections 1 and 2 gets a link, and every Section 3 line is a link.
+
+**Take links from the response, never construct them.** Use the link field the tool actually returned — `app_url` on a `discovery_search` result, `ui_url` on a compliance asset, whatever link field accompanies the SVL rows. Render as a markdown link so it is clickable: `[link](<url>)`.
+
+**When a response carries no link field, write the console path instead** — `Orca Console → Inventory → filter PqcImpact = Vulnerable`. Do not guess a URL from a pattern you have seen elsewhere. A fabricated deep link that 404s destroys confidence in every number beside it, and the navigation path costs the reader five seconds.
+
+## Output Format
+
+Plain text in chat. Dot leaders align the numbers so the shape of the problem is legible at a glance. Widen the dot-leader column to fit the longest label present — framework names are long and vary by tenant, so a fixed width will misalign.
+
+```
+PQC POSTURE — <org>                           <n> accounts · <date>
+
+1. WHERE YOU STAND
+   Orca for Post Quantum Cryptography . 61%               [link]
+   NIST PQC ........................... 44%               [link]
+   Quantum-vulnerable assets .......... 1,284 of 3,900    [link]
+   Quantum-weakened assets ............ 212               [link]
+   Quantum-resistant assets ........... 94
+   Open PQC alerts .................... 340  (18 high)    [link]
+
+2. WHAT NEEDS FIXING                          51 failing controls
+
+   Orca for Post Quantum Cryptography — 37 failing
+     1. RSA-1024 keys on 23 internet-facing load balancers  [link]
+     2. TLS 1.0/1.1 still enabled on 61 endpoints           [link]
+     3. 14 KMS keys with no rotation, RSA-2048              [link]
+     ... every failing control, ordered — not a top-N sample
+
+   NIST PQC — 14 failing
+     1. ECDSA P-256 on 48 API gateway certificates          [link]
+     ... every failing control, ordered — not a top-N sample
+
+3. NEXT STEPS
+   -> Enable the PQC framework to track this over time    [link]
+   -> Open the PQC dashboard                              [link]
+   -> Export a CBOM (CycloneDX) for your auditors         [link]
+```
+
+**The denominator in "1,284 of 3,900" is assets Orca has crypto visibility into** — the sum of the three `PqcImpact` buckets — not every asset in the tenant. Dividing by total inventory understates exposure by folding in assets that were never assessed, which flatters the customer and misleads them. If you show a percentage anywhere, say what it is a percentage of.
+
+Take `<org>` and `<n> accounts` from data already in hand (the frameworks response carries account stats). If neither is available, drop that part of the header rather than inventing a figure — a header is not worth a fabricated number.
+
+After the report, offer exactly one next step in a single line: drilling into any control on the list, or a free-text question about specific assets (which is where `discovery_search` earns its place). Do not append a menu.
+
+## Edge Cases
+
+### No PQC framework enabled
+
+This is the common case for a first run, and it is **not** a reason to return nothing. Sections 1 and 2 are still answerable from inventory and alerts alone — which is exactly the evidence that makes the case for enabling the framework.
+
+- Section 1: omit the framework line, keep every other number.
+- Section 2: rank from open PQC alerts (grouped by alert type, ordered by severity then count) instead of failing control tests.
+- Section 3: **"Enable the PQC framework to track this over time" moves to the top**, and say plainly that without it there is no score and no trend.
+
+Open with one line naming the situation, e.g. `No PQC framework enabled — reporting from inventory and alerts.` so no one reads a missing score as a perfect one.
+
+This applies only when the name match returns **nothing**. If it returns even one framework, report normally — with a score line and a failing-control group for each one matched.
+
+### No `PqcImpact` data at all
+
+If all three buckets come back empty, the tenant likely has no crypto-scanning coverage yet. Say so directly and point at coverage rather than printing a page of zeros, which would read as "no exposure" when it means "no visibility". Those are opposite conclusions and the distinction is the whole report.
+
+### No PQC alerts but inventory shows vulnerable assets
+
+Normal and worth a line: alerts fire on specific risky patterns, while `PqcImpact` classifies every assessed asset. Report both without implying the alert count contradicts the inventory count.
+
+## MCP Tools Used
+
+| Tool | Purpose | Key parameters |
+|------|---------|----------------|
+| `run_svl_query` | Every number in the report | `query` (SVL object_set), `limit` (1-200), `offset`, `order_by`, `group_by` |
+| `get_enabled_compliance_frameworks` | Resolve the PQC framework and its score | optional `filters` |
+| `get_compliance_framework_control_tests` | Failing controls behind Section 2 | `framework_id`, `filters.status: "fail"` |
+| `discovery_search` | Only for the user's own free-text follow-ups | natural-language query; capped at 50 results |
+
+### Parameter notes
+
+- SVL `with` clause shape: `{"key": <field>, "values": [...], "type": "str", "operator": "in"}`.
+- `limit` is 1-200. For a pure count, use `limit: 1` and read the total from the response rather than paging rows you will not display.
+- `group_by` returns per-bucket counts in a single call — prefer it to several filtered queries whenever you need a breakdown.
+- `framework_id` comes from `get_enabled_compliance_frameworks`; resolve it by name match (see above), never hardcode.
+- `get_compliance_framework_control_tests` returns large payloads. Section 2 needs one line per control, so read only the fields that line uses (control name, asset count, severity, link) rather than pulling full asset lists for every control — that is what keeps a complete list affordable.
+
+## Out of Scope for v1
+
+Deliberate exclusions — say so in one line if asked, and do not improvise them:
+
+- **Per-account breakdown** — use `/orca-compliance-gap` for account-level compliance analysis.
+- **Trends over time** — needs the framework enabled and history accumulated.
+- **Generating the CycloneDX CBOM file** — Section 3 links to the export; the skill does not build it.
+- **Any write action** — this skill reports, it does not remediate. For remediation code, hand off to `/orca-compliance-gap`.
+
+## Implementation Notes
+
+1. **Parallelize Step 1.** The three queries are independent; issuing them in one batch is the difference between a report that lands in seconds and one that feels slow.
+2. **One screen is the product.** If the content does not fit, cut detail rather than adding sections — the customer asked a question, not for an inventory.
+3. **Distinguish zero from unknown everywhere.** This is the recurring judgment in the skill: an absent number is not a good number, and the report is worth having only if every figure on it can be trusted.
+4. **Related skills**: `/orca-compliance-gap` for framework-wide gap analysis and remediation code, `/orca-asset-profile` for a single asset's crypto detail, `/orca-alert-triage` for an individual PQC alert.
