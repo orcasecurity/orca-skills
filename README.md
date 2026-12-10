@@ -73,6 +73,7 @@ second plugin or any of its prerequisites.
 | [`orca-k8s-bulk-onboarding`](#orca-k8s-bulk-onboarding) | "I have a batch of clusters — public, private, with or without connection issues — how do I get all of them connected in one pass?" |
 | [`orca-admin-access-grouping`](#orca-admin-access-grouping) | "How few policies do our admins actually need, and who goes in each?" |
 | [`orca-code-scanner`](#orca-code-scanner) | "Is the code I just wrote safe to ship?" |
+| [`orca-pqc-posture`](#orca-pqc-posture) | "What's our post-quantum crypto exposure?" |
 
 ### Recommended Workflows
 
@@ -1600,6 +1601,70 @@ Rescan: clean. Advisory only — nothing here blocks your commit.
 ```
 
 [Full Documentation →](skills/orca-code-scanner/)
+
+</details>
+
+
+<details>
+<summary><strong><a id="orca-pqc-posture"></a>orca-pqc-posture</strong></summary>
+
+**"What's our post-quantum crypto exposure?"**
+
+A one-screen post-quantum readiness answer: where you stand, what to fix first, what to do next. Counts come from exact SVL queries over `PqcImpact` and PQC-labelled alerts, the score from the Orca PQC compliance framework, and every number carries a link back into Orca.
+
+**Features:**
+- Quantum-vulnerable / weakened / resistant asset counts from a single grouped query
+- Every enabled PQC framework scored and reported — resolved by name, so new ones are picked up automatically
+- Open PQC alerts broken out by severity
+- Every failing control of every PQC framework, grouped by framework, ordered by internet exposure first
+- Works without the framework enabled: still reports from inventory and alerts, and says so
+- Links to the PQC dashboard and the CBOM (CycloneDX) export for auditors
+
+**Usage:**
+```bash
+# Claude
+/orca-pqc-posture
+
+# Codex
+$orca-skills:orca-pqc-posture
+
+# Or use natural language
+what's our post-quantum crypto exposure?
+are we quantum-safe?
+how much RSA-2048 do we still have?
+```
+
+**Example output:**
+```
+PQC POSTURE — Acme Corp                        14 accounts · 2026-12-09
+
+1. WHERE YOU STAND
+   Orca for Post Quantum Cryptography . 61%               [link]
+   NIST PQC ........................... 44%               [link]
+   Quantum-vulnerable assets .......... 1,284 of 3,900    [link]
+   Quantum-weakened assets ............ 212               [link]
+   Quantum-resistant assets ........... 94
+   Open PQC alerts .................... 340  (18 high)    [link]
+
+2. WHAT NEEDS FIXING                          51 failing controls
+
+   Orca for Post Quantum Cryptography — 37 failing
+     1. RSA-1024 keys on 23 internet-facing load balancers  [link]
+     2. TLS 1.0/1.1 still enabled on 61 endpoints           [link]
+     3. 14 KMS keys with no rotation, RSA-2048              [link]
+     ... every failing control, ordered — not a top-N sample
+
+   NIST PQC — 14 failing
+     1. ECDSA P-256 on 48 API gateway certificates          [link]
+     ... every failing control, ordered — not a top-N sample
+
+3. NEXT STEPS
+   -> Enable the PQC framework to track this over time    [link]
+   -> Open the PQC dashboard                              [link]
+   -> Export a CBOM (CycloneDX) for your auditors         [link]
+```
+
+[Full Documentation →](skills/orca-pqc-posture/)
 
 </details>
 
