@@ -8,9 +8,9 @@ trigger: When user asks about post-quantum cryptography exposure, quantum readin
 
 Answers the question a customer actually asks: **"What's our post-quantum crypto exposure?"**
 
-The deliverable is **one screen of plain text in chat** — where you stand, what to fix first, what to do next. Every number carries a link back into Orca so the reader can verify it rather than take your word for it. Nothing else: no files, no charts, no per-account breakdown.
+The deliverable is **plain text in chat** — where you stand, what needs fixing, where to look next. Every number carries a link back into Orca so the reader can verify it rather than take your word for it. Nothing else: no files, no charts, no per-account breakdown.
 
-The discipline that makes this skill useful is restraint. A PQC conversation can sprawl into algorithm inventories and migration theory; the customer wants to know whether they have a problem, how big it is, and where to start. Resist the pull to expand.
+The discipline that makes this skill useful is restraint. A PQC conversation can sprawl into algorithm inventories and migration theory; the customer wants to know whether they have a problem, how big it is, and where to start.
 
 ## Usage
 
@@ -47,9 +47,9 @@ run_svl_query:
   limit: 1
 ```
 
-**`discovery_search` only when the user types their own free-text question** ("which of our load balancers still use RSA-1024?"). It is natural-language and capped at 50 results, so it samples rather than counts. Never source a headline number from it — a sampled count rendered as a posture metric is the single worst failure mode this skill has, because it looks authoritative and is wrong.
+> **`limit` caps the rows returned, and with `group_by` a bucket is a row.** Use `limit: 1` only for an ungrouped total. With `group_by`, set `limit` well above the number of buckets expected — `limit: 50` for `PqcImpact` (3 buckets) or `RiskLevel` (5). A limit below the bucket count returns a partial breakdown whose missing buckets read as zero, which is indistinguishable from a real zero.
 
-**Compliance tools** — `get_enabled_compliance_frameworks` and `get_compliance_framework_control_tests` — for the framework score and the failing controls behind Section 2.
+**`discovery_search` only when the user types their own free-text question** ("which of our load balancers still use RSA-1024?"). It is natural-language and capped at 50 results, so it samples rather than counts. Never source a headline number from it — a sampled count rendered as a posture metric is the single worst failure mode this skill has, because it looks authoritative and is wrong.
 
 ### Match PQC frameworks by name, never by ID — and report every one
 
@@ -63,7 +63,7 @@ Do not rank one framework above another or pick a "primary". List them in the or
 
 ### Step 1: Gather (run in parallel)
 
-These three are independent — issue them in one batch.
+These four are independent — issue them in one batch.
 
 **Query 1: Enabled frameworks** — to find the PQC framework and its score.
 ```
@@ -77,7 +77,8 @@ run_svl_query:
   query: {"type":"object_set","models":["Inventory"],
           "with":{"key":"PqcImpact","values":["Vulnerable","Weakened","Resistant"],
                   "type":"str","operator":"in"}}
-  group_by: "PqcImpact"
+  group_by: ["PqcImpact"]
+  limit: 50
 ```
 
 **Query 3: Open PQC alerts by severity.** `Labels` is a **list** field, so a flat `str`/`in` clause is rejected with `Unknown field 'Labels'` — it needs `type: "list"` with `any_match` wrapping a nested `str` clause. "Open" means `Status in [open, in_progress]`; without it the count includes closed alerts and overstates the problem. This exact query is verified working:
@@ -99,9 +100,9 @@ get_recommended_compliance_frameworks_to_enable:
 ```
 Returns every **inactive** framework for the tenant's connected providers. Filter it with the same PQC name signals used above, and name whatever it finds in Section 3. This is what lets the report say "enable *Orca for Post Quantum Cryptography*" instead of a vague nudge — `get_enabled_compliance_frameworks` cannot see a framework that is switched off, so without this call the gap is invisible. Run it every time, not just when nothing is enabled: a tenant can have one PQC framework on and another still available.
 
-Verified present in this response: `display_name`, `id`, `is_ready`. **`ui_url` is null on inactive frameworks**, so the Section 3 enable line carries a console path rather than a link — there is nothing to link to until the framework exists.
+Useful fields in this response: `display_name`, `id`, `is_ready`. `ui_url` is null here — an inactive framework has no page yet, so the enable line carries a console path.
 
-> **Do not trust this response's `active` flag — cross-check every candidate against Query 1 by `id`.** Observed live: a framework enabled minutes earlier still came back here with `active: false`, while `get_enabled_compliance_frameworks` correctly reported `active: true` for the same `orca_pqc_framework_1.0.0`. This list lags. Telling a customer to enable a framework they are already scored on destroys trust in the rest of the report, so drop any id that appears in Query 1, and if nothing survives, drop the enable line entirely.
+> **Query 1 is the authority on what is enabled.** Build the enable line only from candidates whose `id` does not appear in Query 1's results, whatever this response's own `active` flag says. If no candidate survives the check, leave the enable line out — and leave it out without comment. The report never mentions which tool returned what, or why a line is absent.
 
 > **A bucket missing from a grouped result means zero, not unknown.** `group_by` returns only buckets that have rows: a tenant with no weakened assets gets two rows back, not three. Print every `PqcImpact` bucket, using `0` for the ones the response omits — dropping the line entirely makes a real zero look like a field that failed. This is the opposite of the rule below, and the two are easy to confuse: an *absent bucket in a successful response* is a genuine zero, while a *failed query* is unknown.
 
@@ -118,7 +119,7 @@ get_compliance_framework_control_tests:
     limit: 200
 ```
 
-**The response caps at 50 controls unless you raise it.** `filters` passes extra keys through, so `limit` above the expected total returns everything — verified: the default gave 50 of 57, `limit: 200` gave all 57. Always compare `len(tests)` against `total_count` and raise the limit if they differ; a silent 50 looks like a complete list and is the exact failure Section 2 exists to avoid.
+**The response returns 50 controls unless the limit is raised.** `filters` passes extra keys through, so setting `limit` above the expected total returns everything. Always compare `len(tests)` against `total_count` and raise the limit if they differ — a truncated list looks exactly like a complete one, which is the failure Section 2 exists to avoid.
 
 Section 2 is grouped by framework, each group carrying its own count, so the customer can see which obligation each item belongs to.
 
@@ -140,11 +141,11 @@ Write each as a concrete, countable sentence naming the algorithm, the count and
 
 ### Step 3: Links
 
-Every number in Sections 1 and 2 gets a link. Section 3 lines carry a link where one exists — the enable line is the exception, since an inactive framework has no page yet.
+Every number in Sections 1 and 2 gets a link; Section 3 lines carry one where a page exists.
 
 **Prefer the link the response already carries.** Verified against a live tenant: `get_enabled_compliance_frameworks` returns `ui_url` per framework (`https://app.orcasecurity.io/compliance/<framework_id>`), alerts carry `ui_url` (`.../alerts/<alert_id>`), and `discovery_search` returns `app_url` for the whole result set. Render as a markdown link so it is clickable: `[link](<url>)`.
 
-**`run_svl_query` returns no link field**, so for the counts in Section 1 build the Discovery URL from the very query that produced the number — gzip the JSON `{"query": <the SVL query>, "queryTitle": "<label>"}`, base64url-encode it, and append it to `https://app.orcasecurity.io/discovery-c?data=`. This is Orca's own encoding, observed in the `app_url` that `discovery_search` returns, so the link lands on exactly the rows that were counted. It is reconstruction from a verified format, not a guessed URL pattern — if it ever stops decoding, fall back to the console path rather than shipping a broken link.
+**`run_svl_query` returns no link field**, so for the counts in Section 1 build the Discovery URL from the very query that produced the number — gzip the JSON `{"query": <the SVL query>, "queryTitle": "<label>"}`, base64url-encode it, and append it to `https://app.orcasecurity.io/discovery-c?data=`. This is the same encoding Orca uses in the `app_url` that `discovery_search` returns, so the link lands on exactly the rows that were counted. If it ever stops decoding, fall back to the console path rather than shipping a broken link.
 
 **When a response carries no link field, write the console path instead** — `Orca Console → Inventory → filter PqcImpact = Vulnerable`. Do not guess a URL from a pattern you have seen elsewhere. A fabricated deep link that 404s destroys confidence in every number beside it, and the navigation path costs the reader five seconds.
 
@@ -195,6 +196,8 @@ Take `<n> cloud accounts` from data already in hand — the frameworks response 
 
 **The "By framework section" line** rolls the failing controls up by the framework's own sections (PQC-1 … PQC-5), so a reader can see where the weight sits — usually one or two sections carry most of it. Say "framework section", not "section", so it is not read as a section of this report. Emit it only when at least one framework is enabled, since the sections come from the framework.
 
+**Output the three numbered sections and nothing else.** No preamble, no summary of what was run, no closing analysis or "what this means" paragraph, no notes about tools or queries. The sections already carry the finding; added commentary varies from run to run, so two customers asking the same question get different reports and neither can tell which part is the data. Interpretation belongs in the answer to a follow-up question, where the customer has asked for it.
+
 After the report, offer exactly one next step in a single line: drilling into any control on the list, or a free-text question about specific assets (which is where `discovery_search` earns its place). Do not append a menu.
 
 ## Edge Cases
@@ -227,14 +230,14 @@ Normal and worth a line: alerts fire on specific risky patterns, while `PqcImpac
 |------|---------|----------------|
 | `run_svl_query` | Every number in the report | `query` (SVL object_set), `limit` (1-200), `offset`, `order_by`, `group_by` |
 | `get_enabled_compliance_frameworks` | Resolve the PQC framework and its score | optional `filters` |
-| `get_compliance_framework_control_tests` | Failing controls behind Section 2 | `framework_id`, `filters.status: "fail"` |
+| `get_compliance_framework_control_tests` | Failing controls behind Section 2 | `framework_id`, `status_filter: ["FAIL"]`, `filters.limit` |
 | `get_recommended_compliance_frameworks_to_enable` | PQC frameworks available but not enabled, named in Section 3 | none |
-| `discovery_search` | Only for the user's own free-text follow-ups | natural-language query; capped at 50 results |
+| `discovery_search` | Only the user's own free-text follow-ups — never a report number | natural-language query; capped at 50 results |
 
 ### Parameter notes
 
 - SVL `with` clause shape: `{"key": <field>, "values": [...], "type": "str", "operator": "in"}`.
-- `limit` is 1-200. For a pure count, use `limit: 1` and read the total from the response rather than paging rows you will not display.
+- `limit` is 1-200. For an **ungrouped** count, use `limit: 1` and read the total from the response rather than paging rows you will not display. With `group_by`, `limit` caps the buckets returned, so raise it above the expected bucket count — see the warning in Step 1.
 - `group_by` returns per-bucket counts in a single call — prefer it to several filtered queries whenever you need a breakdown.
 - `framework_id` comes from `get_enabled_compliance_frameworks`; resolve it by name match (see above), never hardcode.
 - `get_compliance_framework_control_tests` returns large payloads. Section 2 needs one line per control, so read only the fields that line uses (control name, asset count, severity, link) rather than pulling full asset lists for every control — that is what keeps a complete list affordable.
@@ -250,7 +253,7 @@ Deliberate exclusions — say so in one line if asked, and do not improvise them
 
 ## Implementation Notes
 
-1. **Parallelize Step 1.** The three queries are independent; issuing them in one batch is the difference between a report that lands in seconds and one that feels slow.
-2. **One screen is the product.** If the content does not fit, cut detail rather than adding sections — the customer asked a question, not for an inventory.
-3. **Distinguish zero from unknown everywhere.** This is the recurring judgment in the skill: an absent number is not a good number, and the report is worth having only if every figure on it can be trusted.
+1. **Parallelize Step 1.** Its four queries are independent; issuing them in one batch is the difference between a report that lands in seconds and one that feels slow.
+2. **Section 1 is the one-screen summary; Section 2 is as long as the work is.** Add no sections beyond the three, and never trim Section 2 to fit a screen.
+3. **Distinguish zero from unknown.** The recurring judgment in this skill — see the two rules in Step 1.
 4. **Related skills**: `/orca-compliance-gap` for framework-wide gap analysis and remediation code, `/orca-asset-profile` for a single asset's crypto detail, `/orca-alert-triage` for an individual PQC alert.
