@@ -92,6 +92,15 @@ run_svl_query:
 ```
 `RiskLevel` values are `critical`, `high`, `medium`, `low`, `informational`. `group_by` takes an **array**, not a string.
 
+**Query 4: PQC frameworks available but not switched on.**
+```
+get_recommended_compliance_frameworks_to_enable:
+  (no parameters)
+```
+Returns every **inactive** framework for the tenant's connected providers. Filter it with the same PQC name signals used above, and name whatever it finds in Section 3. This is what lets the report say "enable *Orca for Post Quantum Cryptography*" instead of a vague nudge — `get_enabled_compliance_frameworks` cannot see a framework that is switched off, so without this call the gap is invisible. Run it every time, not just when nothing is enabled: a tenant can have one PQC framework on and another still available.
+
+Verified present in this response: `display_name`, `id`, `is_ready`. **`ui_url` is null on inactive frameworks**, so the Section 3 enable line carries a console path rather than a link — there is nothing to link to until the framework exists.
+
 > **A bucket missing from a grouped result means zero, not unknown.** `group_by` returns only buckets that have rows: a tenant with no weakened assets gets two rows back, not three. Print every `PqcImpact` bucket, using `0` for the ones the response omits — dropping the line entirely makes a real zero look like a field that failed. This is the opposite of the rule below, and the two are easy to confuse: an *absent bucket in a successful response* is a genuine zero, while a *failed query* is unknown.
 
 > **Verify the key names rather than trusting them.** The label and risk-level keys on `Alert` vary by tenant schema version. If a grouped query errors on an unknown key or returns an empty group set, retry ungrouped to get the total, and derive severity a second way rather than reporting a shape you didn't get. **Never render a failed or errored query as `0`.** "0 open PQC alerts" and "the alert query didn't run" look identical on screen and mean opposite things — print `—` with a one-line note instead. A posture report's whole value is that its numbers are trustworthy.
@@ -126,7 +135,7 @@ Write each as a concrete, countable sentence naming the algorithm, the count and
 
 ### Step 3: Links
 
-Every number in Sections 1 and 2 gets a link, and every Section 3 line is a link.
+Every number in Sections 1 and 2 gets a link. Section 3 lines carry a link where one exists — the enable line is the exception, since an inactive framework has no page yet.
 
 **Prefer the link the response already carries.** Verified against a live tenant: `get_enabled_compliance_frameworks` returns `ui_url` per framework (`https://app.orcasecurity.io/compliance/<framework_id>`), alerts carry `ui_url` (`.../alerts/<alert_id>`), and `discovery_search` returns `app_url` for the whole result set. Render as a markdown link so it is clickable: `[link](<url>)`.
 
@@ -162,7 +171,8 @@ PQC POSTURE — <org>                           <n> accounts · <date>
      ... every failing control, ordered — not a top-N sample
 
 3. NEXT STEPS
-   -> Enable the PQC framework to track this over time    [link]
+   -> Enable "Orca for Post Quantum Cryptography" to track
+      this over time    Orca Console -> Compliance -> Framework Settings
    -> Open the PQC dashboard                              [link]
    -> Export a CBOM (CycloneDX) for your auditors         [link]
 ```
@@ -181,9 +191,11 @@ This is the common case for a first run, and it is **not** a reason to return no
 
 - Section 1: omit the framework line, keep every other number.
 - Section 2: rank from open PQC alerts (grouped by alert type, ordered by severity then count) instead of failing control tests.
-- Section 3: **"Enable the PQC framework to track this over time" moves to the top**, and say plainly that without it there is no score and no trend.
+- Section 3: **the enable line moves to the top**, naming each PQC framework Query 4 found, and says plainly that without one there is no score and no trend.
 
 Open with one line naming the situation, e.g. `No PQC framework enabled — reporting from inventory and alerts.` so no one reads a missing score as a perfect one.
+
+If Query 4 returns no PQC framework either, say the framework is not available to this tenant rather than telling the customer to enable something they cannot find — and drop the enable line instead of leaving a dead instruction in the report.
 
 This applies only when the name match returns **nothing**. If it returns even one framework, report normally — with a score line and a failing-control group for each one matched.
 
@@ -202,6 +214,7 @@ Normal and worth a line: alerts fire on specific risky patterns, while `PqcImpac
 | `run_svl_query` | Every number in the report | `query` (SVL object_set), `limit` (1-200), `offset`, `order_by`, `group_by` |
 | `get_enabled_compliance_frameworks` | Resolve the PQC framework and its score | optional `filters` |
 | `get_compliance_framework_control_tests` | Failing controls behind Section 2 | `framework_id`, `filters.status: "fail"` |
+| `get_recommended_compliance_frameworks_to_enable` | PQC frameworks available but not enabled, named in Section 3 | none |
 | `discovery_search` | Only for the user's own free-text follow-ups | natural-language query; capped at 50 results |
 
 ### Parameter notes

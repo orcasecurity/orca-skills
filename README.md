@@ -1617,7 +1617,7 @@ A one-screen post-quantum readiness answer: where you stand, what to fix first, 
 - Every enabled PQC framework scored and reported — resolved by name, so new ones are picked up automatically
 - Open PQC alerts broken out by severity
 - Every failing control of every PQC framework, grouped by framework, ordered by internet exposure first
-- Works without the framework enabled: still reports from inventory and alerts, and says so
+- Works without the framework enabled: still reports from inventory and alerts, and names the PQC frameworks available but not switched on
 - Links to the PQC dashboard and the CBOM (CycloneDX) export for auditors
 
 **Usage:**
