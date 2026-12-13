@@ -1636,7 +1636,7 @@ how much RSA-2048 do we still have?
 
 **Example output:**
 ```
-PQC POSTURE — Acme Corp                        14 accounts · 2026-12-09
+PQC POSTURE                                   14 cloud accounts · 2026-12-09
 
 1. WHERE YOU STAND
    Orca for Post Quantum Cryptography . 61%               [link]
@@ -1658,10 +1658,12 @@ PQC POSTURE — Acme Corp                        14 accounts · 2026-12-09
      1. ECDSA P-256 on 48 API gateway certificates          [link]
      ... every failing control, ordered — not a top-N sample
 
-3. NEXT STEPS
-   -> Enable the PQC framework to track this over time    [link]
-   -> Open the PQC dashboard                              [link]
-   -> Export a CBOM (CycloneDX) for your auditors         [link]
+   By framework section: PQC-3 Encryption at Rest 17 · PQC-2 TLS 12 ·
+   PQC-5 Secrets 8 · PQC-4 Key Lifecycle 7 · PQC-1 Inventory 6
+
+3. EXPLORE IN ORCA
+   -> PQC dashboard                                       [link]
+   -> CBOM (CycloneDX) export for auditors                [link]
 ```
 
 [Full Documentation →](skills/orca-pqc-posture/)

@@ -101,6 +101,8 @@ Returns every **inactive** framework for the tenant's connected providers. Filte
 
 Verified present in this response: `display_name`, `id`, `is_ready`. **`ui_url` is null on inactive frameworks**, so the Section 3 enable line carries a console path rather than a link — there is nothing to link to until the framework exists.
 
+> **Do not trust this response's `active` flag — cross-check every candidate against Query 1 by `id`.** Observed live: a framework enabled minutes earlier still came back here with `active: false`, while `get_enabled_compliance_frameworks` correctly reported `active: true` for the same `orca_pqc_framework_1.0.0`. This list lags. Telling a customer to enable a framework they are already scored on destroys trust in the rest of the report, so drop any id that appears in Query 1, and if nothing survives, drop the enable line entirely.
+
 > **A bucket missing from a grouped result means zero, not unknown.** `group_by` returns only buckets that have rows: a tenant with no weakened assets gets two rows back, not three. Print every `PqcImpact` bucket, using `0` for the ones the response omits — dropping the line entirely makes a real zero look like a field that failed. This is the opposite of the rule below, and the two are easy to confuse: an *absent bucket in a successful response* is a genuine zero, while a *failed query* is unknown.
 
 > **Verify the key names rather than trusting them.** The label and risk-level keys on `Alert` vary by tenant schema version. If a grouped query errors on an unknown key or returns an empty group set, retry ungrouped to get the total, and derive severity a second way rather than reporting a shape you didn't get. **Never render a failed or errored query as `0`.** "0 open PQC alerts" and "the alert query didn't run" look identical on screen and mean opposite things — print `—` with a one-line note instead. A posture report's whole value is that its numbers are trustworthy.
@@ -111,9 +113,12 @@ Once Query 1 resolves the PQC frameworks, call this **once per framework**, all 
 ```
 get_compliance_framework_control_tests:
   framework_id: <each resolved PQC framework id>
+  status_filter: ["FAIL"]
   filters:
-    status: "fail"
+    limit: 200
 ```
+
+**The response caps at 50 controls unless you raise it.** `filters` passes extra keys through, so `limit` above the expected total returns everything — verified: the default gave 50 of 57, `limit: 200` gave all 57. Always compare `len(tests)` against `total_count` and raise the limit if they differ; a silent 50 looks like a complete list and is the exact failure Section 2 exists to avoid.
 
 Section 2 is grouped by framework, each group carrying its own count, so the customer can see which obligation each item belongs to.
 
@@ -145,10 +150,12 @@ Every number in Sections 1 and 2 gets a link. Section 3 lines carry a link where
 
 ## Output Format
 
-Plain text in chat. Dot leaders align the numbers so the shape of the problem is legible at a glance. Widen the dot-leader column to fit the longest label present — framework names are long and vary by tenant, so a fixed width will misalign.
+Plain text in chat. Dot leaders align the numbers so the shape of the problem is legible at a glance.
+
+**`[link]` in the template below is a placeholder, never literal output.** Every one is replaced by a real markdown link — `[link](https://app.orcasecurity.io/...)` — so the reader can click it. Emitting the bare word `[link]` produces a report whose every figure looks sourced and none of them are, which is worse than showing no links at all. Widen the dot-leader column to fit the longest label present — framework names are long and vary by tenant, so a fixed width will misalign.
 
 ```
-PQC POSTURE — <org>                           <n> accounts · <date>
+PQC POSTURE                                   <n> cloud accounts · <date>
 
 1. WHERE YOU STAND
    Orca for Post Quantum Cryptography . 61%               [link]
@@ -170,16 +177,23 @@ PQC POSTURE — <org>                           <n> accounts · <date>
      1. ECDSA P-256 on 48 API gateway certificates          [link]
      ... every failing control, ordered — not a top-N sample
 
-3. NEXT STEPS
+   By framework section: PQC-3 Encryption at Rest 17 · PQC-2 TLS 12 ·
+   PQC-5 Secrets 8 · PQC-4 Key Lifecycle 7 · PQC-1 Inventory 6
+
+3. EXPLORE IN ORCA
    -> Enable "Orca for Post Quantum Cryptography" to track
       this over time    Orca Console -> Compliance -> Framework Settings
-   -> Open the PQC dashboard                              [link]
-   -> Export a CBOM (CycloneDX) for your auditors         [link]
+   -> PQC dashboard                                       [link]
+   -> CBOM (CycloneDX) export for auditors                [link]
 ```
+
+Section 2 is the actionable part of this report — Section 3 is reference material, where to look in Orca for depth the report does not carry. Do not present a dashboard link or a CBOM export as a remediation step; the work is the failing controls, and implying otherwise lets a reader think they have acted when they have only browsed.
 
 **The denominator in "1,284 of 3,900" is assets Orca has crypto visibility into** — the sum of the three `PqcImpact` buckets — not every asset in the tenant. Dividing by total inventory understates exposure by folding in assets that were never assessed, which flatters the customer and misleads them. If you show a percentage anywhere, say what it is a percentage of.
 
-Take `<org>` and `<n> accounts` from data already in hand (the frameworks response carries account stats). If neither is available, drop that part of the header rather than inventing a figure — a header is not worth a fabricated number.
+Take `<n> cloud accounts` from data already in hand — the frameworks response carries account stats. If it is not available, drop that part of the header rather than inventing a figure; a header is not worth a fabricated number. Do not put an organization name in the header: no MCP tool returns the Orca org name, and the nearest-looking field (`HierarchyPath` on `CloudAccount`) is the *cloud provider's* org, which is per-account and not the tenant.
+
+**The "By framework section" line** rolls the failing controls up by the framework's own sections (PQC-1 … PQC-5), so a reader can see where the weight sits — usually one or two sections carry most of it. Say "framework section", not "section", so it is not read as a section of this report. Emit it only when at least one framework is enabled, since the sections come from the framework.
 
 After the report, offer exactly one next step in a single line: drilling into any control on the list, or a free-text question about specific assets (which is where `discovery_search` earns its place). Do not append a menu.
 
