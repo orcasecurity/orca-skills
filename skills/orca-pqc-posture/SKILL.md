@@ -143,6 +143,8 @@ If the response is paged or you cannot render every control for any reason, say 
 
 Write each as a concrete, countable sentence naming the algorithm, the count and the asset type — "RSA-1024 keys on 23 internet-facing load balancers", not "weak key lengths detected". The customer has to be able to hand the line to an engineer and have them know what to open.
 
+**Write the asset type the way the customer's console shows it, not the way the API returns it.** `asset_types` holds internal identifiers — `GcpIamServiceAccount`, `AzureFunctionApp`, `AwsRedshiftCluster`, `VmImage` — so translate each one: *GCP service accounts*, *Azure Function Apps*, *Redshift cluster*, *VM images*. Where a control spans several types, join them in words ("VM images and Cloud Run services"), not with a slash. Leave the identifier in only when there is no plainer name for it.
+
 **Label the severity breakdown as alerts, because that is what it counts.** The `*_alerts` fields on a control test count alerts, not assets, and one asset can raise several — a control can read `5 assets · 10 medium alerts`. Printed as `5 AzureWebApp (10 med)` the two numbers look like the same unit and the line becomes unreadable. Give each number its noun: `5 AzureWebApp · 10 medium alerts`. If only one number fits the line, keep the asset count — that is the size of the work.
 
 ### Step 3: Links
