@@ -80,13 +80,19 @@ run_svl_query:
   group_by: "PqcImpact"
 ```
 
-**Query 3: Open PQC alerts by severity** — filtered to the `PQC` label, grouped by risk.
+**Query 3: Open PQC alerts by severity.** `Labels` is a **list** field, so a flat `str`/`in` clause is rejected with `Unknown field 'Labels'` — it needs `type: "list"` with `any_match` wrapping a nested `str` clause. "Open" means `Status in [open, in_progress]`; without it the count includes closed alerts and overstates the problem. This exact query is verified working:
 ```
 run_svl_query:
   query: {"type":"object_set","models":["Alert"],
-          "with":{"key":"Labels","values":["PQC"],"type":"str","operator":"in"}}
-  group_by: "RiskLevel"
+          "with":{"type":"operation","operator":"and","values":[
+            {"type":"str","key":"Status","operator":"in","values":["open","in_progress"]},
+            {"type":"list","key":"Labels","operator":"any_match","values":[
+              {"type":"str","key":"Labels","operator":"in","values":["PQC"]}]}]}}
+  group_by: ["RiskLevel"]
 ```
+`RiskLevel` values are `critical`, `high`, `medium`, `low`, `informational`. `group_by` takes an **array**, not a string.
+
+> **A bucket missing from a grouped result means zero, not unknown.** `group_by` returns only buckets that have rows: a tenant with no weakened assets gets two rows back, not three. Print every `PqcImpact` bucket, using `0` for the ones the response omits — dropping the line entirely makes a real zero look like a field that failed. This is the opposite of the rule below, and the two are easy to confuse: an *absent bucket in a successful response* is a genuine zero, while a *failed query* is unknown.
 
 > **Verify the key names rather than trusting them.** The label and risk-level keys on `Alert` vary by tenant schema version. If a grouped query errors on an unknown key or returns an empty group set, retry ungrouped to get the total, and derive severity a second way rather than reporting a shape you didn't get. **Never render a failed or errored query as `0`.** "0 open PQC alerts" and "the alert query didn't run" look identical on screen and mean opposite things — print `—` with a one-line note instead. A posture report's whole value is that its numbers are trustworthy.
 
@@ -122,7 +128,9 @@ Write each as a concrete, countable sentence naming the algorithm, the count and
 
 Every number in Sections 1 and 2 gets a link, and every Section 3 line is a link.
 
-**Take links from the response, never construct them.** Use the link field the tool actually returned — `app_url` on a `discovery_search` result, `ui_url` on a compliance asset, whatever link field accompanies the SVL rows. Render as a markdown link so it is clickable: `[link](<url>)`.
+**Prefer the link the response already carries.** Verified against a live tenant: `get_enabled_compliance_frameworks` returns `ui_url` per framework (`https://app.orcasecurity.io/compliance/<framework_id>`), alerts carry `ui_url` (`.../alerts/<alert_id>`), and `discovery_search` returns `app_url` for the whole result set. Render as a markdown link so it is clickable: `[link](<url>)`.
+
+**`run_svl_query` returns no link field**, so for the counts in Section 1 build the Discovery URL from the very query that produced the number — gzip the JSON `{"query": <the SVL query>, "queryTitle": "<label>"}`, base64url-encode it, and append it to `https://app.orcasecurity.io/discovery-c?data=`. This is Orca's own encoding, observed in the `app_url` that `discovery_search` returns, so the link lands on exactly the rows that were counted. It is reconstruction from a verified format, not a guessed URL pattern — if it ever stops decoding, fall back to the console path rather than shipping a broken link.
 
 **When a response carries no link field, write the console path instead** — `Orca Console → Inventory → filter PqcImpact = Vulnerable`. Do not guess a URL from a pattern you have seen elsewhere. A fabricated deep link that 404s destroys confidence in every number beside it, and the navigation path costs the reader five seconds.
 
