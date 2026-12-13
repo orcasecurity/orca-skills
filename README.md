@@ -38,7 +38,7 @@ people want the first one.
 
 | Plugin | What it is | Prerequisites |
 |---|---|---|
-| [`orca-skills`](#skills-overview) | 21 skills for cloud security analysis and guided remediation through the Orca MCP server, plus `orca-code-scanner`, which scans the code you just changed with the Orca CLI | The Orca MCP server. `orca-code-scanner` needs the [Orca CLI](https://github.com/orcasecurity/orca-cli) instead |
+| [`orca-skills`](#skills-overview) | 22 skills for cloud security analysis and guided remediation through the Orca MCP server, plus `orca-code-scanner`, which scans the code you just changed with the Orca CLI | The Orca MCP server. `orca-code-scanner` needs the [Orca CLI](https://github.com/orcasecurity/orca-cli) instead |
 | [`security-engineer`](plugins/security-engineer/) | An autonomous agent that **remediates** Orca findings in your source code and opens a pull request per fix | Python 3.10+, authenticated [`gh`](https://cli.github.com/), `ORCA_API_TOKEN` in the environment, network access to OSV.dev and deps.dev |
 
 They answer different questions and are kept apart on purpose: `orca-skills`
@@ -53,6 +53,7 @@ second plugin or any of its prerequisites.
 |-------|-------------------|
 | [`orca-alert-triage`](#orca-alert-triage) | "What is this alert and should I care?" |
 | [`orca-impact-analysis`](#orca-impact-analysis) | "If I fix this, what else closes — and what breaks?" |
+| [`orca-attack-path-optimizer`](#orca-attack-path-optimizer) | "What is the smallest set of fixes that breaks the most attack paths?" |
 | [`orca-config-origin`](#orca-config-origin) | "Who did this, how was it deployed, and what introduced the issue?" |
 | [`orca-morning-briefing`](#orca-morning-briefing) | "What happened while I was away, and what needs my attention?" |
 | [`orca-asset-profile`](#orca-asset-profile) | "Tell me everything about this asset in one place." |
@@ -83,6 +84,8 @@ second plugin or any of its prerequisites.
 > **Incident response:** Investigate → Identity review → Asset profile → Contain and remediate
 >
 > **Custom compliance:** Custom framework → Compliance gaps → Impact analysis → Remediate
+>
+> **Attack path reduction:** Attack path optimizer → Impact analysis → Config origin → Fix
 >
 > **Reactive (advisory landed):** Supply chain exposure → CVE blast radius → Impact analysis → Fix
 >
@@ -1531,6 +1534,70 @@ ADMIN GROUPING SUMMARY  (window: last 90 days; artifact: daily snapshot)
 ```
 
 [Full Documentation →](skills/orca-admin-access-grouping/)
+
+</details>
+
+<details>
+<summary><strong><a id="orca-attack-path-optimizer"></a>orca-attack-path-optimizer</strong></summary>
+
+**"What is the smallest set of fixes that breaks the most attack paths?"**
+
+Collects the open attack paths, finds the alerts that act as chokepoints across many of them, and builds a short ranked fix list where each fix breaks as many remaining paths as possible. The environment-wide counterpart of `orca-impact-analysis`: that skill starts from one alert, this one starts from all attack paths. Read-only.
+
+**Features:**
+- Collects up to 50 open attack paths with three `discovery_search` queries, deduplicated by attack path ID
+- Uses Orca's own per-path fix data (`Priorities`): which alerts break each path, and how many paths each breaks environment-wide
+- Greedy pick of the fix set, weighted by path risk score and boosted for internet-facing entry points, so counts never double up
+- Treats a group of alerts that must be fixed together (for example, every initial-access finding on the entry VM) as one fix
+- Confirms each top fix's full reach with `get_alert_attack_path_data`
+- Shows what stays open after the fix set, and the cheapest break for each remaining path
+- Hands off each fix to `orca-impact-analysis` and `orca-config-origin`
+
+**Usage:**
+```bash
+# Default run — all accounts
+/orca-attack-path-optimizer
+
+# Narrow the scope or set a fix budget
+/orca-attack-path-optimizer account 123456789012
+/orca-attack-path-optimizer internet-facing
+/orca-attack-path-optimizer --fixes 3
+
+# Or use natural language
+which fixes break the most attack paths?
+what are the chokepoints to our crown jewels?
+```
+
+**Drill-down keywords** (type after the run):
+```
+fix <n>        # One fix: the paths it breaks and why it is a chokepoint
+chokepoints    # Alerts ranked by how many paths they appear in
+still open     # Paths the fix set does not break
+crown jewels   # Paths per crown jewel, before and after
+by account     # Paths and fixes per account
+```
+
+**Example output:**
+```
+═══════════════════════════════════════════════════════════════════
+ATTACK PATH OPTIMIZER — Minimal Fix Set
+38 paths analyzed (of 38 open)
+═══════════════════════════════════════════════════════════════════
+
+RESULT: 3 fixes break 29 of 38 attack paths (76%).
+
+FIX SET:
+  #  Fix                                  Asset           Breaks  Total
+  1  Close SSH (22) to 0.0.0.0/0          web-gw-01       14      14/38
+  2  Rotate exposed AWS key               build-runner    9       23/38
+  3  Remove s3:* from app-role            app-role        6       29/38
+
+RECOMMENDED ACTION:
+  Start with #1 — it breaks 14 paths, all from the internet.
+═══════════════════════════════════════════════════════════════════
+```
+
+[Full Documentation →](skills/orca-attack-path-optimizer/)
 
 </details>
 
