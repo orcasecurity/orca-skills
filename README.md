@@ -1649,14 +1649,14 @@ PQC POSTURE                                   14 cloud accounts · 2026-12-09
 2. WHAT NEEDS FIXING                          51 failing controls
 
    Orca for Post Quantum Cryptography — 37 failing
-     1. RSA-1024 keys on 23 internet-facing load balancers  [link]
-     2. TLS 1.0/1.1 still enabled on 61 endpoints           [link]
-     3. 14 KMS keys with no rotation, RSA-2048              [link]
-     ... every failing control, ordered — not a top-N sample
 
-   NIST PQC — 14 failing
-     1. ECDSA P-256 on 48 API gateway certificates          [link]
-     ... every failing control, ordered — not a top-N sample
+   Remotely exploitable — 21
+     1. RSA-1024 keys on 23 load balancers · 23 high alerts   [link]
+     ... every failing control in this group, ordered
+
+   Needs local access — 16
+     1. 14 KMS keys with no rotation, RSA-2048 · 14 low alerts  [link]
+     ... every failing control in this group, ordered
 
    By framework section: PQC-3 Encryption at Rest 17 · PQC-2 TLS 12 ·
    PQC-5 Secrets 8 · PQC-4 Key Lifecycle 7 · PQC-1 Inventory 6

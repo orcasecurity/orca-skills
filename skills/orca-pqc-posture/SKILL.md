@@ -127,9 +127,13 @@ Section 2 is grouped by framework, each group carrying its own count, so the cus
 
 Order the failing controls by, in order:
 
-1. **Exposure** — internet-facing beats internal. A quantum-vulnerable key on a public endpoint is harvestable today by an adversary storing traffic for later decryption; the same key on an internal service is not. This is the "harvest now, decrypt later" threat and it is the reason PQC is urgent rather than theoretical, so it dominates the ranking.
+1. **Attack vector** — take it from the control's **`access`** field, which is `remote` or `local`. Never infer it from the control's name. A weakness reachable over the network is harvestable today by an adversary capturing traffic to decrypt later; one needing local access to the host is not. This is the "harvest now, decrypt later" threat and the reason PQC is urgent rather than theoretical, so it dominates the ranking.
 2. **Severity and weakness of the algorithm** — RSA-1024 and TLS 1.0/1.1 outrank RSA-2048; something already weak classically is not merely a future problem.
 3. **Asset count** — a control failing broadly indicates a systemic default worth one policy fix rather than many individual ones.
+
+**Print the split as a labelled group header, with its count** — `Remotely exploitable — 29`, then `Needs local access — 28`. Ordering alone is invisible: inside each group the list runs from critical down to informational, so an unlabelled list appears to jump back up to `high` where the second group starts, and reads as unsorted.
+
+Label these groups for what `access` actually says. **`remote` does not mean internet-facing** — it means the attack vector is over a network, and the response carries no field saying whether an asset is reachable from the internet. Calling the group "Internet-reachable" tells a customer that 29 controls sit on public endpoints when the data does not support it; they will take it to an engineer, who will find internal service-account keys in the list.
 
 Ranking decides the **order** the controls are listed in, not which ones are shown. **List every failing control, not a top-N sample.** A customer asking about PQC exposure is scoping a migration programme; a truncated list understates the work and they cannot plan or budget against it. State the total above the list so the size of the job is explicit.
 
@@ -138,6 +142,8 @@ Keep each control to **one line** so a long list stays readable — the one-scre
 If the response is paged or you cannot render every control for any reason, say so on its own line with the number omitted (`… and 24 more — <link to the full list>`). Silently ending a list is the same failure as reporting a broken query as zero: the reader cannot tell a short list from a complete one.
 
 Write each as a concrete, countable sentence naming the algorithm, the count and the asset type — "RSA-1024 keys on 23 internet-facing load balancers", not "weak key lengths detected". The customer has to be able to hand the line to an engineer and have them know what to open.
+
+**Label the severity breakdown as alerts, because that is what it counts.** The `*_alerts` fields on a control test count alerts, not assets, and one asset can raise several — a control can read `5 assets · 10 medium alerts`. Printed as `5 AzureWebApp (10 med)` the two numbers look like the same unit and the line becomes unreadable. Give each number its noun: `5 AzureWebApp · 10 medium alerts`. If only one number fits the line, keep the asset count — that is the size of the work.
 
 ### Step 3: Links
 
@@ -152,6 +158,8 @@ Every number in Sections 1 and 2 gets a link; Section 3 lines carry one where a 
 ## Output Format
 
 Plain text in chat. Dot leaders align the numbers so the shape of the problem is legible at a glance.
+
+**Never put any part of the report inside a code fence.** A fenced block renders `[link](url)` as literal text, so every link in it dies — which is the one thing this report cannot afford. The template below is fenced here only to show the layout. Emit it unfenced, as ordinary chat text, with the same formatting throughout: do not fence Section 1 for alignment and leave Sections 2 and 3 as markdown, which both breaks Section 1's links and reads as two documents stapled together. Dot leaders survive outside a fence because the padding is dots rather than spaces; only runs of spaces collapse.
 
 **`[link]` in the template below is a placeholder, never literal output.** Every one is replaced by a real markdown link — `[link](https://app.orcasecurity.io/...)` — so the reader can click it. Emitting the bare word `[link]` produces a report whose every figure looks sourced and none of them are, which is worse than showing no links at all. Widen the dot-leader column to fit the longest label present — framework names are long and vary by tenant, so a fixed width will misalign.
 
@@ -169,14 +177,18 @@ PQC POSTURE                                   <n> cloud accounts · <date>
 2. WHAT NEEDS FIXING                          51 failing controls
 
    Orca for Post Quantum Cryptography — 37 failing
-     1. RSA-1024 keys on 23 internet-facing load balancers  [link]
-     2. TLS 1.0/1.1 still enabled on 61 endpoints           [link]
-     3. 14 KMS keys with no rotation, RSA-2048              [link]
-     ... every failing control, ordered — not a top-N sample
+
+   Remotely exploitable — 21
+     1. RSA-1024 keys on 23 load balancers · 23 high alerts   [link]
+     2. TLS 1.0/1.1 still enabled on 61 endpoints · 61 medium alerts  [link]
+     ... every failing control in this group, ordered
+
+   Needs local access — 16
+     1. 14 KMS keys with no rotation, RSA-2048 · 14 low alerts  [link]
+     ... every failing control in this group, ordered
 
    NIST PQC — 14 failing
-     1. ECDSA P-256 on 48 API gateway certificates          [link]
-     ... every failing control, ordered — not a top-N sample
+     ... same two groups, every failing control
 
    By framework section: PQC-3 Encryption at Rest 17 · PQC-2 TLS 12 ·
    PQC-5 Secrets 8 · PQC-4 Key Lifecycle 7 · PQC-1 Inventory 6
