@@ -330,11 +330,15 @@ Within a rank, order by exposure and by breadth — how many assets one change c
 
 **Plain text in chat by default.** At the end, offer a shareable report as an artifact with charts; build it only if the user accepts.
 
+> **Keep it short enough to be read.** Budget: status is a paragraph plus one line per bullet; what to fix is five items of about two sentences each; detailed analysis is a few lines per population; next steps is the plan, the remediation list and three or four offers. A reader who has to scroll through a wall of linked figures stops reading, and the analysis is wasted. Depth belongs behind the links, not in the text — every number is one click from the page holding the rest.
+
 > **Never put any part of the analysis inside a code fence.** A fenced block renders `[link](url)` as literal text, so every link in it dies. Emit it as ordinary chat text with consistent formatting throughout — do not fence one section for alignment and leave the rest as markdown, which breaks that section's links and reads as two documents stapled together.
 
 > **Every number carries a link** back to the Orca page holding the data, rendered as a real markdown link. A bare `[link]` placeholder in the output makes every figure look sourced when none are, which is worse than no links at all.
 
 Open with a single line of scope and date — what was analyzed, how many cloud accounts, when. No preamble beyond that, and no notes about which tools ran or what they returned.
+
+> **Report findings, not the process of finding them.** No "I missed this in my first pass", no closing caveat about what the links do or do not point at, no account of which query produced which figure. Correct a mistake silently by stating the right answer. The reader asked where they stand, not how the work went.
 
 ### 1. Status
 
@@ -350,6 +354,8 @@ Lead with the cryptography, not the framework:
 - **Compliance** — each enabled PQC framework with its score and 30-day trend, and the available-but-not-enabled ones named. **One or two lines.** It belongs here as one input among several, not as the headline.
 - **Coverage gaps**, if Step 2 found any.
 
+> **Name the leaders, not the whole population.** A bullet gives its total and the two or three largest members, then stops. "246 cloud cryptographic assets — RSA 154, AES 89, ECDSA 2" beats a seven-item inventory the reader has to parse, and the linked page already holds the full breakdown.
+
 The paragraph is the part a leader reads. Say what the numbers mean together — that visibility is good but migration has barely started, or that exposure is concentrated in one area — rather than restating them.
 
 > **Say what a percentage is a percentage of.** A figure like "X of Y assessed" counts assets Orca has classified, not the whole estate. Dividing by total inventory folds in everything never assessed, which understates exposure and flatters the reader.
@@ -364,6 +370,8 @@ The most critical items, ranked by Step 4. Five or so, each one a real piece of 
 - **Where to see it** — a link to the page holding it.
 
 An item usually groups several failing controls, alerts, keys or packages that share one fix. Grouping them is the analysis; listing them separately is not.
+
+> **Two sentences and at most three links per item.** An item that runs to a comma-chain of ten linked controls is the control dump this section exists to avoid, pushed into a single sentence. Name the item, its scope, and the one or two findings carrying the most weight — the rest belongs in section 3 or behind the link.
 
 Call out a **quick win** when one exists — a configuration change that closes a disproportionate number of alerts, or one library upgrade that clears hundreds of installs.
 
