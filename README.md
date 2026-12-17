@@ -1610,16 +1610,18 @@ Rescan: clean. Advisory only — nothing here blocks your commit.
 
 **"Analyze our post-quantum readiness"**
 
-A post-quantum readiness **analysis**: where the organization stands, the most critical items to address, and what to do next. Draws on four sources — the PQC compliance frameworks, PQC alerts, the crypto inventory behind the CBOM, and the PQC dashboard. Every number carries a link back into Orca.
+A post-quantum readiness **analysis** answering "what is the current status of our cryptography, and what should we fix?" Covers all three CBOM populations — cloud cryptographic assets, workload cryptographic artifacts and cryptography libraries — alongside the PQC frameworks, PQC alerts and the PQC dashboard. Every number carries a link back into Orca.
 
 **Features:**
 - Scopes the analysis first — whole organization, named business units, or named cloud accounts
+- Reads all three CBOM tabs, not just cloud assets: `Inventory`, `SshKey` and `InstalledPackage`. Cloud assets are usually the smallest population, and the other two are where classically broken crypto lives — RSA-1024 keys, end-of-life OpenSSL
 - Resolves every PQC framework, not just Orca's: NIST FIPS 203/204/205, CNSA 2.0 and the EU Cyber Resilience Act, by ID and by name
-- Reads the CBOM from `Algorithm` and `AlgorithmKeyLength`, separately from the `PqcImpact` classification, so crypto assets without a PQC impact are not dropped
+- Keeps the crypto inventory separate from the `PqcImpact` classification, so crypto assets without a PQC impact are not dropped
+- Reports Kubernetes PQ key-exchange readiness — clusters at 1.33+ can negotiate hybrid post-quantum key exchange; earlier ones cannot
 - Flags coverage gaps — missing sensor deployment or no AppSec/code repositories onboarded — before reporting numbers from a partial estate
-- Prioritizes against the regulatory timeline: classically broken first, then harvest-now-decrypt-later against NIST IR 8547 (deprecated 2030, disallowed 2035) and CNSA 2.0
-- Groups failing controls, alerts and CBOM rows into a handful of real work items rather than listing control tests
-- Next steps: a phased transition plan, remediation with interim mitigations, report export, dashboard widgets, and offered Orca actions — never performed unasked
+- Ranks what to fix: classically broken today first, then harvest-now-decrypt-later, then the NIST IR 8547 migration (deprecated 2030, disallowed 2035), then crypto-agility blockers
+- Links to the PQC product pages — the CBOM, the dashboard, the filtered alerts list — not only to Discovery queries
+- Next steps: a phased transition plan, remediation with interim mitigations, and offered Orca actions — never performed unasked
 - Works without any framework enabled: still analyzes from the CBOM and alerts, and names the frameworks available to switch on
 
 **Usage:**
@@ -1637,11 +1639,12 @@ are we quantum-safe?
 how much RSA-2048 do we still have?
 ```
 
-**Example output:** plain text in chat, three parts.
+**Example output:** plain text in chat, four parts, with a shareable artifact report offered at the end.
 
-1. **Overview** — a short plain-language read on where the organization stands, then each enabled PQC framework with its score and 30-day trend, the crypto inventory broken down by algorithm and key length, the quantum-vulnerable / weakened / resistant counts from `PqcImpact`, classically weak crypto counted separately, open PQC alerts by severity, and any coverage gap.
-2. **The most critical items** — around five real pieces of work, each with its scope, why it matters against the 2030/2035 deadlines, and links to the data. A quick win is called out where one exists. The full failing-control list is available on request rather than printed.
-3. **Next steps** — a phased transition plan with a "done when" per phase, remediation plus interim mitigation per item, and offered actions: export a report, drill in, build a dashboard, enable a framework, mark crown jewels, act on alerts, run an agent.
+1. **Status** — a short plain-language read, then the three crypto populations with their counts, classically broken crypto, the quantum-vulnerable / weakened / resistant split from `PqcImpact`, post-quantum adoption and Kubernetes PQ readiness, open PQC alerts by severity, each framework score and trend in a line or two, and any coverage gap.
+2. **What to fix** — around five real pieces of work, ranked, each with its scope, why it matters now, and a link to the page holding it. A quick win is called out where one exists.
+3. **Detailed analysis** — the evidence split by where the crypto lives: cloud cryptographic assets, workload cryptographic artifacts, cryptography installed packages, and compliance frameworks.
+4. **Next steps** — a phased transition plan with a "done when" per phase, remediation plus interim mitigation per item, and offered actions: publish a report, drill in, build a dashboard, enable a framework, export the CycloneDX CBOM, mark crown jewels, act on alerts, run an agent.
 
 [Full Documentation →](skills/orca-pqc-posture/)
 

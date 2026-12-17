@@ -1,22 +1,21 @@
 ---
 name: orca-pqc-posture
-description: Post-quantum cryptography readiness analysis — where the organization stands, the most critical items to address, and what to do next. Draws on the PQC compliance frameworks, PQC alerts, the crypto inventory behind the CBOM, and the PQC dashboard. Use whenever the user asks about post-quantum readiness, quantum risk, PQC, "harvest now decrypt later", weak or legacy crypto exposure, CBOM, crypto agility, NIST FIPS 203/204/205, CNSA 2.0, or asks "what's our post-quantum exposure" / "are we quantum-safe" / "how much RSA do we still have" — even if they never say the words "post-quantum".
-trigger: When user asks about post-quantum cryptography exposure, quantum readiness, PQC posture or analysis, quantum-vulnerable assets, "are we quantum safe", "what's our PQC exposure", "post-quantum readiness", "harvest now decrypt later", "which assets use RSA/ECC", "weak crypto inventory", "crypto bill of materials", "CBOM", crypto agility, the PQC dashboard, NIST FIPS 203/204/205, ML-KEM, ML-DSA, SLH-DSA, CNSA 2.0, or the PQC compliance framework score
+description: Post-quantum cryptography readiness analysis — the current status of the organization's cryptography, what to fix, and what to do next. Covers cloud cryptographic assets, workload cryptographic artifacts and cryptography libraries, alongside the PQC frameworks, PQC alerts and the PQC dashboard. Use whenever the user asks about post-quantum readiness, quantum risk, PQC, "harvest now decrypt later", weak or legacy crypto exposure, CBOM, crypto agility, NIST FIPS 203/204/205, CNSA 2.0, or asks "what's our post-quantum exposure" / "are we quantum-safe" / "how much RSA do we still have" — even if they never say the words "post-quantum".
+trigger: When user asks about post-quantum cryptography exposure, quantum readiness, PQC posture or analysis, quantum-vulnerable assets, "are we quantum safe", "what's our PQC exposure", "post-quantum readiness", "harvest now decrypt later", "which assets use RSA/ECC", weak or legacy crypto, SSH key strength, cryptography libraries such as OpenSSL, "crypto bill of materials", "CBOM", crypto agility, the PQC dashboard, NIST FIPS 203/204/205, ML-KEM, ML-DSA, SLH-DSA, CNSA 2.0, or the PQC compliance framework score
 ---
 
 # Orca PQC Readiness Skill
 
-A user calls this from the Orca MCP and gets an **analysis** — not a data dump.
+The question this answers is **"what is the current status of our cryptography, and what should we fix?"**
 
-The analysis provides three things, in this order:
+Deliver an analysis in four parts:
 
-1. **A high-level overview** of where the organization stands.
-2. **The most critical items** the organization should address.
-3. **Suggested next steps** — remediation, exporting a report, building a dashboard, and other actions such as enabling a framework or running an agent.
+1. **Status** — where the organization stands.
+2. **What to fix** — the most critical items, ranked.
+3. **Detailed analysis** — the evidence, split by where the cryptography lives.
+4. **Next steps** — remediation, a transition plan, and the actions available.
 
-It draws on four sources: the **PQC compliance frameworks**, **PQC alerts**, the **crypto inventory behind the CBOM**, and the **PQC dashboard**.
-
-> **The analysis is the product, not the framework.** A compliance framework is one input among four. A report that is mostly a list of failing control tests has answered a different question than the one asked — the user wants to know what to do about their crypto, not how a framework scores it. Synthesize across all four sources; let the framework contribute evidence, not structure.
+> **The analysis is the product; the framework is one input.** A compliance framework score is evidence, not structure, and it does not lead the report. A user asking where their cryptography stands wants to know what to do about it, not how one framework grades it. Lead with the cryptography itself, and let the framework take its place among the other sources.
 
 ## Usage
 
@@ -49,18 +48,29 @@ Offer three choices in one short message:
 
 Business units come back under `global_filters` and `user_filters`, each with `id`, `name`, `bu_type` and `filter_data` (which holds `cloud_vendor_id` for account-scoped units).
 
-Carry the chosen scope through **every** query that follows: pass it as `accounts` in the compliance tool `filters`, and add the equivalent clause to each SVL query. State the scope in the overview header so nobody reads a business-unit answer as an organization-wide one.
+Carry the chosen scope through **every** query that follows: pass it as `accounts` in the compliance tool `filters`, and add the equivalent clause to each SVL query. State the scope in the header so nobody reads a business-unit answer as an organization-wide one.
 
 ## Core Facts
 
 Stable properties of the Orca data model — rely on them rather than rediscovering them.
 
-- **`PqcImpact`** classifies an asset's quantum exposure. Values are exactly **`Vulnerable`**, **`Weakened`**, **`Resistant`**. Those are the API strings — query with them exactly. On screen, label them *quantum-vulnerable*, *quantum-weakened*, *quantum-resistant*: a bare "Weakened" under a quantum heading reads as a general weakness rating rather than a statement about quantum exposure.
-- **Crypto fields** on assets: **`Algorithm`**, **`KeyLength`**, **`AlgorithmKeyLength`**. These are the CBOM.
+- **`PqcImpact`** classifies a cloud asset's quantum exposure. Values are exactly **`Vulnerable`**, **`Weakened`**, **`Resistant`**. Those are the API strings — query with them exactly. On screen, label them *quantum-vulnerable*, *quantum-weakened*, *quantum-resistant*: a bare "Weakened" under a quantum heading reads as a general weakness rating rather than a statement about quantum exposure.
 - **PQC alerts** carry the label **`PQC`**.
-- **The CBOM is a UI view over the crypto fields.** There is no CBOM MCP tool and none is needed — query the fields directly and link to the CBOM page.
+- **The CBOM has three tabs, and they are three different models.** `Orca Console → Explore → CBOM` presents **Cloud Cryptographic Assets**, **Workload Cryptographic Artifacts** and **Cryptography Installed Packages**. There is no CBOM MCP tool; query each model directly and link to the page.
 
-> **`PqcImpact` and the CBOM are different populations. Never substitute one for the other.** Most inventory carries no `PqcImpact` at all — typically a small fraction of total assets does. The crypto-bearing set is a different fraction again, and the two overlap without matching: some assets have a `PqcImpact` and no `Algorithm`, and the reverse happens too. Count each population with its own query rather than deriving one from the other. Report the crypto inventory from `Algorithm` / `AlgorithmKeyLength` and the exposure classification from `PqcImpact`, and say which is which. Filtering the CBOM down to assets that happen to carry a `PqcImpact` silently drops crypto the user owns.
+| CBOM tab | Page | Model | Crypto fields |
+|---|---|---|---|
+| Cloud Cryptographic Assets | `/cbom/cloud-cryptographic-assets` | `Inventory` | `Algorithm`, `KeyLength`, `AlgorithmKeyLength`, `PqcImpact` |
+| Workload Cryptographic Artifacts | `/cbom/workload-cryptographic-artifacts` | eight models, below | `KeyType`, `KeyLength`, `IsEncrypted`, `IsPrivate`, `KeyFileName`, `Sha256Fingerprint` |
+| Cryptography Installed Packages | `/cbom/cryptography-installed-packages` | `InstalledPackage` | `SourcePackage`, `Name`, `Version`, `PURL`, `ReachabilityStatus` |
+
+Pages are under `https://app.orcasecurity.io`.
+
+The workload tab spans **eight** models, not one: `SshKey`, `AssetSshKeyPair`, `SshAuthorizedKey`, `SshAuthorizedKeyFile`, `SSHConfigurationFile`, `SensitiveKeyFile`, `AwsKeyPair` and `WebServerSslCertificate`. Querying `SshKey` alone returns a minority of the tab and under-reports the population the console shows.
+
+> **Query all three populations, every time.** Cloud cryptographic assets are typically the *smallest* of the three, and the other two are where classically broken cryptography tends to live — short RSA SSH keys, end-of-life OpenSSL. An analysis built on `Inventory` alone can report no classically weak crypto over an estate that holds a great deal of it.
+
+> **`PqcImpact` and the crypto inventory are different populations. Never substitute one for the other.** Most inventory carries no `PqcImpact` at all. The crypto-bearing set is a different fraction again, and the two overlap without matching: some assets have a `PqcImpact` and no `Algorithm`, and the reverse happens too. Count each with its own query and say which is which. Filtering the CBOM down to assets that happen to carry a `PqcImpact` silently drops crypto the user owns. `SshKey` and `InstalledPackage` carry **no** `PqcImpact` field at all — filtering on it there is a 400.
 
 ## Tool Discipline
 
@@ -70,7 +80,11 @@ Stable properties of the Orca data model — rely on them rather than rediscover
 
 > **To filter on "this field is set", use `{"key": <field>, "type": "str", "operator": "exists"}`** with no `values` key. `not_null` is not a valid operator and `type` may not be omitted; both are rejected with a 400.
 
-**`discovery_search` only for the user's own free-text questions** ("which load balancers still use RSA key exchange?"). It is natural-language and capped at 50 results, so it samples rather than counts. Never source an analysis number from it — a sampled count rendered as a posture metric looks authoritative and is wrong.
+> **`order_by: ["-COUNT"]` sorts a grouped result by bucket size.** Without it, buckets come back sorted by key, so a `limit` keeps the alphabetically first rather than the largest. Use it on every `group_by` where the big buckets are the point — which is most of them here.
+
+**`discovery_search` only for the user's own free-text questions** ("which load balancers still use RSA key exchange?"). It is natural-language and capped at 50 results, so it samples rather than counts. Never source an analysis number from it.
+
+> **`discovery_search` interprets a phrase into a filter of its own choosing, so never carry one into an analysis.** Asked for cryptography packages it may match on the package *name* alone, which leaves out OpenSSL, krb5, nss and gnutls. Use the explicit queries below for every count, and treat its `app_url` as a drill-down link for the user's own question.
 
 ## Step 1: Resolve every PQC framework
 
@@ -89,7 +103,7 @@ Also match any framework whose name contains `post quantum`, `post-quantum`, `pq
 
 > **Do not match on the bare word `quantum`, and do not match on `cyber resilience` alone.** "Cyber Resilience" appears in unrelated frameworks — India's SEBI CSCRF, for one — and sweeping them in puts a user's securities-regulator obligations into a crypto migration report. Match the EU CRA by its ID.
 
-**Report every enabled one, and name every available one that is not enabled.** Do not pick a "primary" or collapse several scores into one. A tenant running the Orca framework and CNSA 2.0 is tracking two different sets of obligations.
+**Report every enabled one, and name every available one that is not enabled.** Do not pick a "primary" or collapse several scores into one.
 
 > **`get_enabled_compliance_frameworks` is the authority on what is enabled.** Build the "available to enable" list only from candidates whose `id` is absent from the enabled results, whatever the recommendation response's own `active` flag says. If nothing survives, say nothing — never explain in the report which tool returned what.
 
@@ -108,14 +122,16 @@ run_svl_query:
 
 Two coverage gaps change what the analysis means, and both are invisible unless you look:
 
-- **Sensor-based detection.** PQC findings from running workloads need the sensor deployed. Accounts scanned without it return configuration-level crypto only.
+- **Sensor-based detection.** Workload cryptographic artifacts and installed packages come from workload scanning. Accounts scanned without it return cloud configuration crypto only — which is exactly the gap that hides the weak SSH keys and old libraries.
 - **AppSec / code repositories.** These appear under the `shiftleft` provider. PQC labels apply to code findings too, so a tenant with no `shiftleft` accounts is missing crypto in source, dependencies and CI entirely.
 
-If either is absent, add one line to the overview saying so — for example *"No code repositories onboarded, so crypto in source and dependencies is not covered."* Do not report a clean number from a half-covered estate without that line; someone reading a crypto-asset count will take it as their whole CBOM.
+If either is absent, say so in the status section — for example *"No code repositories onboarded, so crypto in source and dependencies is not covered."* Do not report a clean number from a half-covered estate without that line.
 
 ## Step 3: Gather the numbers
 
 Run these in parallel. All are independent.
+
+### 3a. Cloud cryptographic assets
 
 **Exposure classification.**
 ```
@@ -127,7 +143,7 @@ run_svl_query:
   limit: 50
 ```
 
-**Crypto inventory — the CBOM.** Two groupings, because the second is what makes an item actionable.
+**Algorithms and key lengths.** The second grouping is what makes an item actionable.
 ```
 run_svl_query:
   query: {"type":"object_set","models":["Inventory"],
@@ -143,17 +159,121 @@ run_svl_query:
   limit: 50
 ```
 
-`AlgorithmKeyLength` returns values like `RSA-2048`, `ECDSA-256`, `AES-256`, `SLH-DSA-SHA2-128S`. Report it as what it is — which algorithms and key lengths the estate runs on — and say what each family means:
+`AlgorithmKeyLength` returns values like `RSA-2048`, `ECDSA-256`, `AES-256`, `SLH-DSA-SHA2-128S`. Group them into families and say what each means:
 
 - **Public-key algorithms** — RSA, ECDSA, ECDH, DH, at any key length. Broken by Shor's algorithm; a longer key does not help. These are what the 2030 and 2035 deadlines are about.
 - **Symmetric and hash algorithms** — AES, SHA-2. Grover's algorithm halves the effective strength, so 256-bit is the right place to be and 128-bit is not. Usually nothing to do here.
 - **Post-quantum algorithms** — the ML-KEM, ML-DSA and SLH-DSA families, and hybrids such as X25519MLKEM768. This is what migration moves toward.
 
-> **Only `PqcImpact` may use the words quantum-vulnerable, quantum-weakened and quantum-resistant.** Those are Orca's classification, and re-deriving them from the algorithm name produces a report that contradicts itself: Orca marks AES-256 **Resistant**, while a textbook reading of Grover calls it *weakened*. Print the same assets under both taxonomies and the two counts disagree in adjacent paragraphs — which looks like a broken number, not a nuance. Describe the CBOM in the family terms above, give the classification counts from `PqcImpact`, and never relabel one with the other's words.
+> **Only `PqcImpact` may use the words quantum-vulnerable, quantum-weakened and quantum-resistant.** Those are Orca's classification, and re-deriving them from the algorithm name produces a report that contradicts itself: Orca marks AES-256 **Resistant**, while a textbook reading of Grover calls it *weakened*. Print the same assets under both taxonomies and the two counts disagree in adjacent paragraphs — which looks like a broken number, not a nuance. Describe the inventory in the family terms above, give the classification counts from `PqcImpact`, and never relabel one with the other's words.
 
-Also call out **classically weak** crypto separately — RSA-1024, SHA-1, TLS 1.0/1.1. These are breakable today without a quantum computer, so they outrank everything else no matter what the PQC timeline says.
+### 3b. Workload cryptographic artifacts
 
-**Open PQC alerts by severity.** `Labels` is a **list** field: a flat `str`/`in` clause is rejected with `Unknown field 'Labels'`. It needs `type: "list"` with `any_match` wrapping a nested `str` clause. "Open" means `Status in [open, in_progress]`; without it the count includes closed alerts.
+First the shape of the population, across all eight models:
+```
+run_svl_query:
+  query: {"type":"object_set",
+          "models":["SshKey","AssetSshKeyPair","SshAuthorizedKey","SshAuthorizedKeyFile",
+                    "SSHConfigurationFile","SensitiveKeyFile","AwsKeyPair",
+                    "WebServerSslCertificate"]}
+  group_by: ["Type"]
+  order_by: ["-COUNT"]
+  limit: 20
+```
+
+Then key strength, which lives on `SshKey`:
+```
+run_svl_query:
+  query: {"type":"object_set","models":["SshKey"],
+          "with":{"key":"KeyType","type":"str","operator":"exists"}}
+  group_by: ["KeyType","KeyLength"]
+  order_by: ["-COUNT"]
+  limit: 50
+```
+
+This is usually the largest crypto population in the tenant and the one most likely to hold something broken today. Read it for:
+
+- **RSA below 2048 bits** — RSA-1024 is the headline. Deprecated since 2013 and considered breakable by a well-resourced attacker now, with no quantum computer involved.
+- **The RSA-2048 bulk** — the 2030 migration population.
+- **Ed25519 and ECDSA** — modern, still classically sound, still quantum-vulnerable.
+**Unencrypted private keys.** A private key sitting at rest without a passphrase is an immediate finding whatever its algorithm, and it does not wait for a quantum computer.
+```
+run_svl_query:
+  query: {"type":"object_set","models":["SshKey"]}
+  group_by: ["IsPrivate","IsEncrypted"]
+  limit: 50
+```
+Read the `IsPrivate: true` rows. `IsEncrypted: false` is an unprotected private key; `null` means the field was not collected, not that the key is safe — report those two separately.
+
+**Reused key pairs.** The same `Sha256Fingerprint` on several assets means one compromise reaches all of them. Two cheap calls give the headline:
+```
+run_svl_query:
+  query: {"type":"object_set","models":["SshKey"],
+          "with":{"key":"Sha256Fingerprint","type":"str","operator":"exists"}}
+  group_by: ["Sha256Fingerprint"]
+  order_by: ["-COUNT"]
+  limit: 10
+```
+The rows come back most-reused first, so the top ones are the keys worth naming. `total_items` is the number of **distinct** fingerprints — compare it with the ungrouped key total and the gap is how much reuse exists overall, a ratio near 2 meaning the average key sits on two assets.
+
+Report both: the ratio as the headline, and the top few fingerprints with their counts as the actionable part. A fingerprint is not meaningful to a reader on its own, so name what carries it.
+
+> **Several `SshKey` fields can be grouped but not filtered.** `IsPrivate` and `IsEncrypted` are rejected in a `with` clause with `Unknown field`, while `group_by` accepts them. Group by the field and read the rows rather than filtering on it.
+
+### 3c. Cryptography installed packages
+
+Orca labels these packages `cryptography`. Filter on that label and the count matches the console tab exactly.
+```
+run_svl_query:
+  query: {"type":"object_set","models":["InstalledPackage"],
+          "with":{"type":"json","key":"Labels","at_key":[[]],
+                  "operator":"eq","values":["cryptography"]}}
+  group_by: ["SourcePackage"]
+  order_by: ["-COUNT"]
+  limit: 50
+```
+
+> **`Labels` here is a `json` field with `at_key`, not a `str` or a `list`.** The `str` form is rejected with `Unknown field 'Labels'`. The `list`/`any_match` form — which is correct on `Alert` — returns a successful empty result here, so the count arrives as zero and reads as a tenant with no cryptography libraries at all. Use the `json` form above.
+
+> **Do not substitute a hand-written list of library names.** Guessing at `openssl`, `gnutls`, `nettle` and the rest misses what Orca actually labels — `gnutls28`, `crypto-policies`, `p11-kit`, `curl` and others — and produces a number that disagrees with the console tab the reader is being sent to.
+
+Then drill into the versions of whichever library dominates, usually OpenSSL:
+
+```
+run_svl_query:
+  query: {"type":"object_set","models":["InstalledPackage"],
+          "with":{"type":"str","key":"SourcePackage","operator":"in","values":["openssl"]}}
+  group_by: ["Version"]
+  order_by: ["-COUNT"]
+  limit: 100
+```
+
+Version strings are distribution-specific (`1.0.2k-24.amzn2.0.2`, `3.3.5-3.azl3`) — read the upstream version from the front. What matters:
+
+- **OpenSSL 1.0.x** — 1.0.1 reached end of life in December 2016, 1.0.2 in December 2019. No TLS 1.3, and no path to hybrid post-quantum key exchange. These are not a 2030 problem; they are unsupported software handling live traffic.
+- **OpenSSL 1.1.1** — end of life September 2023, no TLS 1.3 PQ hybrid support.
+- **OpenSSL 3.x** — supported, and the only line where PQ key exchange arrives.
+
+`ReachabilityStatus` separates a library that is actually loaded from one merely present on disk. Where it is populated, say so — a reachable EOL library outranks a dormant one.
+
+### 3d. Kubernetes PQ key exchange
+
+Managed clusters at **1.33 or later** can negotiate hybrid post-quantum key exchange; earlier versions cannot, whatever else is configured. This mirrors a PQC dashboard widget.
+
+```
+run_svl_query:
+  query: {"type":"object_set",
+          "models":["AwsEksCluster","GcpGkeCluster","AzureAksCluster"],
+          "with":{"key":"KubernetesVersion","type":"str","operator":"exists"}}
+  group_by: ["KubernetesVersion"]
+  limit: 50
+```
+
+Report it as the split — how many clusters can do PQ key exchange and how many cannot — rather than a version list.
+
+### 3e. PQC alerts
+
+`Labels` is a **list** field on `Alert`: a flat `str`/`in` clause is rejected with `Unknown field 'Labels'`. It needs `type: "list"` with `any_match` wrapping a nested `str` clause. "Open" means `Status in [open, in_progress]`; without it the count includes closed alerts.
 ```
 run_svl_query:
   query: {"type":"object_set","models":["Alert"],
@@ -166,7 +286,8 @@ run_svl_query:
 ```
 `RiskLevel` values are `critical`, `high`, `medium`, `low`, `informational`.
 
-**Framework trend**, for each enabled PQC framework — this is the one trend worth showing, because it is the only one with real history behind it.
+### 3f. Framework score, trend and failing controls
+
 ```
 get_compliance_trend_over_time:
   filters:
@@ -174,7 +295,6 @@ get_compliance_trend_over_time:
     datetime_filter: 30
 ```
 
-**Failing controls**, once per enabled framework, in parallel. These are evidence for the critical items, not the output itself.
 ```
 get_compliance_framework_control_tests:
   framework_id: <each enabled PQC framework id>
@@ -193,121 +313,161 @@ Useful fields on a control test: `rule`, `description`, `recommendation`, `remed
 
 > **Never render a failed or errored query as `0`.** "0 open PQC alerts" and "the alert query didn't run" look identical on screen and mean opposite things. Print `—` with a one-line note instead. The whole value of this analysis is that its numbers can be trusted.
 
-## Step 4: Prioritize against the regulatory timeline
+## Step 4: Rank what to fix
 
-The deadlines are what make this urgent, and they are the reason an item ranks where it does. Rank the critical items by, in order:
+Rank by, in order:
 
-1. **Classically broken already** — RSA-1024, SHA-1, TLS 1.0/1.1. Not a quantum problem; a today problem.
-2. **Harvest now, decrypt later** — data in transit or at rest that an adversary can capture today and decrypt once a quantum computer exists. Weight this by how long the data must stay secret: anything that must remain confidential past **2030** is already late, because it is being recorded now.
-3. **Attack vector** — from the control's **`access`** field, which is `remote` or `local`. Never infer it from the control name. Remote means the weakness is reachable over a network; it does **not** mean internet-facing, and nothing in the response says whether an asset is reachable from the internet. Label it accordingly.
-4. **Data sensitivity and crown-jewel status** — `IsCrownJewel` on the asset. Crypto protecting a crown jewel outranks the same crypto elsewhere.
-5. **Blocking dependencies** — crypto libraries that cannot do PQC at all block every migration behind them, so they rank above individual assets even at lower severity.
-6. **Breadth** — a control failing across many assets is usually one policy fix, not many.
+1. **Classically broken already** — RSA below 2048 bits, SHA-1, TLS 1.0/1.1, end-of-life cryptography libraries. Not a quantum problem; a today problem. This is where sections 3b and 3c usually land, and it is why they are not optional.
+2. **Harvest now, decrypt later** — traffic an adversary can record today and decrypt once a quantum computer exists. Transport without forward secrecy (RSA key exchange), unencrypted connections, and anything carrying data that must stay confidential past 2030.
+3. **The 2030 migration** — NIST IR 8547 deprecates classical public-key cryptography in **2030** and disallows it in **2035**. CNSA 2.0 sets earlier, per-category dates for national security systems. This is the bulk RSA-2048 population.
+4. **Crypto-agility blockers** — keys that cannot be rotated, platform-managed keys that cannot be re-pointed, libraries too old to ever offer PQ algorithms. These do not expose anything by themselves; they prevent every fix above from being possible.
 
-**The timeline to reference:**
+Within a rank, order by exposure and by breadth — how many assets one change clears.
 
-| Milestone | What changes |
-|---|---|
-| **Now** | NIST FIPS 203 (ML-KEM), 204 (ML-DSA) and 205 (SLH-DSA) are published standards, not drafts. Hybrid TLS is deployable today. |
-| **2030** | Under NIST IR 8547, classical public-key algorithms — RSA, ECDSA, ECDH, DH — are **deprecated**. Anything still relying on them needs a plan before this. |
-| **2035** | Those algorithms are **disallowed**. CNSA 2.0 requires national security systems to have completed the move. |
-
-Tie each critical item to the milestone that applies to it. "RSA-2048 on 153 assets" is a fact; "RSA-2048 on 153 assets, deprecated in 2030 and disallowed in 2035" is a reason to act. Use the real counts from the queries above, never a figure carried over from an example.
-
-> Take CNSA 2.0's per-category dates from the framework's own controls when it is enabled, rather than stating them from memory. The 2030/2035 pair above is NIST IR 8547 and applies generally.
+> **`access` is not internet exposure.** A control test's `access` field distinguishes `remote` (reachable over a network) from `local`. It does not say whether an asset faces the internet. If you report exposure, take it from the asset's own `IsInternetFacing` or `Exposure` field, and otherwise say "reachable over a network" and leave it there.
 
 ## Output
 
-Plain text in chat. No files and no charts unless the user asks for a report.
+**Plain text in chat by default.** At the end, offer a shareable report as an artifact with charts; build it only if the user accepts.
 
 > **Never put any part of the analysis inside a code fence.** A fenced block renders `[link](url)` as literal text, so every link in it dies. Emit it as ordinary chat text with consistent formatting throughout — do not fence one section for alignment and leave the rest as markdown, which breaks that section's links and reads as two documents stapled together.
 
 > **Every number carries a link** back to the Orca page holding the data, rendered as a real markdown link. A bare `[link]` placeholder in the output makes every figure look sourced when none are, which is worse than no links at all.
 
-Open with a single line of scope and date — what was analyzed, how many accounts, when. No preamble beyond that, and no notes about which tools ran or what they returned.
+Open with a single line of scope and date — what was analyzed, how many cloud accounts, when. No preamble beyond that, and no notes about which tools ran or what they returned.
 
-### 1. Overview
+### 1. Status
 
-A short paragraph in plain language saying where the organization stands, then the numbers behind it:
+A short paragraph in plain language saying where the organization stands, then the numbers behind it.
 
-- **Each enabled PQC framework**, with its score and 30-day trend.
-- **Crypto inventory** from the CBOM — the total, then the breakdown by algorithm and key length, grouped into public-key, symmetric/hash and post-quantum families, with the leading algorithms named.
-- **Exposure classification** from `PqcImpact` — quantum-vulnerable, quantum-weakened and quantum-resistant counts. This is the only place those three words appear.
-- **Classically weak crypto**, counted separately.
+Lead with the cryptography, not the framework:
+
+- **The crypto estate** — the three CBOM populations with their counts: cloud cryptographic assets, workload cryptographic artifacts, cryptography library installs. One line each, each linked.
+- **Classically broken crypto** — RSA below 2048, end-of-life libraries, TLS 1.0/1.1. Put this high: it is the part that is breakable today.
+- **Quantum exposure** — the `PqcImpact` split. This is the only place the words quantum-vulnerable, quantum-weakened and quantum-resistant appear.
+- **Post-quantum adoption** — how much of the estate already runs a PQ algorithm, and the Kubernetes PQ key-exchange split.
 - **Open PQC alerts**, with the severity split.
+- **Compliance** — each enabled PQC framework with its score and 30-day trend, and the available-but-not-enabled ones named. **One or two lines.** It belongs here as one input among several, not as the headline.
 - **Coverage gaps**, if Step 2 found any.
 
-The paragraph is the part a leader reads. Say what the numbers mean together — for example that visibility is good but migration has barely started, or that exposure is concentrated in one area — rather than restating them.
+The paragraph is the part a leader reads. Say what the numbers mean together — that visibility is good but migration has barely started, or that exposure is concentrated in one area — rather than restating them.
 
-> **Say what a percentage is a percentage of.** A figure like "164 of 259" counts assets Orca has classified, not the whole estate. Dividing by total inventory folds in everything never assessed, which understates exposure and flatters the reader.
+> **Say what a percentage is a percentage of.** A figure like "X of Y assessed" counts assets Orca has classified, not the whole estate. Dividing by total inventory folds in everything never assessed, which understates exposure and flatters the reader.
 
-### 2. The most critical items
+### 2. What to fix
 
-**Five or so items**, each one a real piece of work rather than a control test. Each carries:
+The most critical items, ranked by Step 4. Five or so, each one a real piece of work rather than a control test. Each carries:
 
 - **What it is** — concrete and countable, naming the algorithm, the count and the asset type.
 - **Scope** — how many assets, and what kind.
-- **Why it matters** — the exposure and the deadline that applies.
-- **Where to see it** — links to the alerts, Discovery, CBOM or compliance page behind it.
+- **Why now** — the exposure and the deadline that applies. An item in rank 1 says plainly that it does not wait for a quantum computer.
+- **Where to see it** — a link to the page holding it.
 
-An item usually groups several failing controls, alerts and CBOM rows that share one fix. Grouping them is the analysis; listing them separately is not.
+An item usually groups several failing controls, alerts, keys or packages that share one fix. Grouping them is the analysis; listing them separately is not.
 
-Call out a **quick win** when one exists — a configuration change that closes a disproportionate number of alerts.
+Call out a **quick win** when one exists — a configuration change that closes a disproportionate number of alerts, or one library upgrade that clears hundreds of installs.
 
 > **Write asset types the way the console shows them, not the way the API returns them.** `asset_types` holds internal identifiers — `GcpIamServiceAccount`, `AzureFunctionApp`, `AwsRedshiftCluster`, `VmImage`. Translate them: *GCP service accounts*, *Azure Function Apps*, *Redshift cluster*, *VM images*. Join several in words, not with a slash.
 
 > **Label alert counts as alerts.** The `*_alerts` fields count alerts, not assets, and one asset can raise several. Give each number its noun — `5 Azure Web Apps · 10 medium alerts` — so the two are not read as the same unit.
 
-Do not list every failing control here. End the section with one line stating the total — *"These group 57 failing controls across 2 frameworks; ask for the full list if you want it"* — so the reader knows the depth exists without the analysis becoming a dump.
+Do not list every failing control here. End the section with one line stating the total — *"These group every failing control across the enabled PQC frameworks; ask for the full list if you want it"* — so the reader knows the depth exists without the analysis becoming a dump.
 
-### 3. Next steps
+### 3. Detailed analysis
+
+The evidence, split by where the cryptography lives. These are the three CBOM tabs plus compliance, so a reader can take any section straight to the console.
+
+**Cloud cryptographic assets.** Algorithms and key lengths by family, the `PqcImpact` split, and the Kubernetes PQ key-exchange readiness. Name the leading algorithms and the assets carrying them.
+
+**Workload cryptographic artifacts.** SSH keys by type and length. Lead with anything below RSA-2048. Note key reuse and unencrypted private keys where they appear.
+
+**Cryptography installed packages.** The libraries by source package, then the version spread for the dominant one. Call out end-of-life versions by name and say what they cannot do — no TLS 1.3, no path to PQ hybrid — rather than only that they are old.
+
+**Compliance frameworks.** Each enabled framework, its score, its 30-day trend and its weakest section. The failing controls grouped by section. This is where framework detail belongs.
+
+Keep each section to what the reader can act on. A section with nothing notable gets one line, not a table of zeros.
+
+### 4. Next steps
 
 Three parts, in this order.
 
-**A transition plan.** Phase the work against the timeline from Step 4, with a "done when" for each phase so progress is measurable. Keep it to a few phases — hygiene and quick wins first, then the blocking dependencies, then the migration itself.
+**A transition plan.** Phase the work against the ranking from Step 4, with a "done when" for each phase so progress is measurable. Hygiene and what is broken today first, then the crypto-agility blockers, then the migration itself.
 
 **Remediation and mitigation.** For each critical item: the fix, and what reduces exposure *until* the fix lands. The mitigation matters because most PQC migration is slow, and a user who cannot act this quarter still needs something to do. Take the fix from the control's `recommendation`, `remediation_console` and `remediation_cli` fields rather than writing it from scratch.
 
-**Actions the skill can take or point to.** Offer these; do not perform any of them without the user asking.
+**What to offer next.** Close with **three or four bullets**, each one thing the user can ask for next.
 
-| Offer | How |
+> **Offer only what this run earned, and never print the whole table below.** The table is the set of things this skill can do, not a menu to show the reader. Nine standing offers is a wall, and a reader who has just absorbed a posture analysis will skip it. Pick the few that follow from what was actually found — "enable a framework" only when Step 1 found some that are off, "mark crown jewels" only when nothing vulnerable is marked, "act on alerts" only when there are alerts worth acting on. If a run earns only two, offer two.
+
+Write each as a bullet starting with a verb, naming what the user gets:
+
+- Pull the full list of failing controls across both frameworks
+- Publish this as a shareable report
+- Enable the three PQC frameworks you are not tracking yet
+
+| Capability | How |
 |---|---|
-| Export this analysis as a report | Rendered in chat as Markdown, PDF or DOCX by the client. It is not saved into Orca. |
+| Publish this as a shareable report | An artifact with charts — the status numbers, the algorithm and key-length breakdowns, the framework trend. Offer it once, at the end; build it only if the user accepts. |
 | Drill into any item | `discovery_search` or `run_svl_query` for the assets behind it |
-| Build a custom dashboard | Give the Discovery query behind each number so the user can pin it as a widget. Point at `Orca Console → Dashboards`, and at the PQC dashboard for the ready-made view. |
+| Build a custom dashboard | Give the Discovery query behind each number so the user can pin it as a widget. Point at `Orca Console → Dashboards`, and at `/dashboard/pqc` for the ready-made view. |
 | Enable a PQC framework | Name the ones Step 1 found available but not enabled. `Orca Console → Compliance → Framework Settings` |
+| Export the CycloneDX CBOM | `Orca Console → Explore → CBOM → Export` |
 | Mark crown jewels | `mark_asset_as_crown_jewel` |
 | Create a business unit to track the migration | `create_business_unit` |
 | Act on PQC alerts | `update_alert_status`, `snooze_alert`, `add_alert_comment`, `change_alert_score`, `verify_alert` |
 | Run an Orca agent on a PQC alert | `list_applicable_agents` first, then `run_agent` |
 
-> **Every one of these is an offer.** This skill analyzes; it does not change the tenant on its own. Ask before calling anything that writes — marking a crown jewel, creating a business unit, changing an alert, running an agent — and say what it will do. Someone who asked "where do we stand on PQC" did not ask you to edit their inventory.
-
-### The PQC dashboard
-
-Link to it in the overview and again under next steps — it is the visual version of this analysis, and one of the four sources it draws on. The dashboard carries widgets this analysis does not reproduce, a migration timeline and a fixes view among them, so point the user at it rather than rebuilding them in chat.
-
-Where a dashboard widget corresponds to a number in the overview, give the Discovery query behind it so the user can pin the same widget into a dashboard of their own.
+> **Every one of these is an offer.** This skill analyzes; it does not change the tenant on its own. Ask before calling anything that writes — marking a crown jewel, creating a business unit, changing an alert, running an agent — and say what it will do. Someone who asked where they stand on PQC did not ask you to edit their inventory.
 
 ## Links
 
-**Prefer the link a response already carries.** `get_enabled_compliance_frameworks` returns `ui_url` per framework (`https://app.orcasecurity.io/compliance/<framework_id>`), control tests return `ui_url`, alerts return `ui_url` (`.../alerts/<alert_id>`), and `discovery_search` returns `app_url` for a whole result set.
+**Send the reader to the PQC product pages, not only to Discovery.** A Discovery link is the right destination for a specific count — it lands on exactly the rows counted. It is the wrong destination for navigation: a user who wants to explore their cryptography should arrive at the CBOM, the dashboard or the alerts list, where the product has already built the view.
+
+All paths below are under `https://app.orcasecurity.io`.
+
+| Destination | Use it for | How to link |
+|---|---|---|
+| Cloud cryptographic assets | The cloud crypto line, and section 3a | `/cbom/cloud-cryptographic-assets` |
+| Workload cryptographic artifacts | The workload line, and section 3b | `/cbom/workload-cryptographic-artifacts` |
+| Cryptography installed packages | The libraries line, and section 3c | `/cbom/cryptography-installed-packages` |
+| PQC alerts | The alert counts | `/alerts` with the filter below |
+| The PQC dashboard | The status section, and again under next steps | `/dashboard/pqc` |
+| A compliance framework | Each framework score | `ui_url` from `get_enabled_compliance_frameworks` |
+| A single failing control | Each item in the detailed analysis | `ui_url` from the control test |
+| A specific number | Any count the reader may want to verify | The Discovery URL built from the query that produced it |
+
+**The PQC alerts link.** `/alerts?viewId=default&filters=<url-encoded JSON array>`. Each clause is `{"key": <field>, "id": <any unique string>, "value": {"condition": <op>, "values": [...]}}`. For open PQC alerts at every severity — which is what the alert count covers — the array is:
+
+```json
+[{"key":"Status","id":"def4","value":{"condition":"in","values":["open","in_progress"]}},
+ {"key":"Labels","id":"pqc1","value":{"condition":"any_match/in","values":["PQC"]}}]
+```
+
+> **Match the link's filter to the number beside it.** A link that filters to critical, high and medium sits happily next to a total that includes low and informational, and opens on a smaller list than the figure promised. If the text gives one number for all open PQC alerts, the link carries no `RiskLevel` clause; if it gives a severity subset, the link filters to exactly that subset.
+
+**Prefer the link a response already carries.** `get_enabled_compliance_frameworks` returns `ui_url` per framework (`https://app.orcasecurity.io/compliance/<framework_id>`), control tests return `ui_url`, alerts return `ui_url` (`.../alerts/<alert_id>`), inventory assets return `ui_url` (`.../inventory/<asset_id>`), and `discovery_search` returns `app_url` for a whole result set.
 
 > **Copy each `ui_url` verbatim from the record it belongs to.** Never hand-assemble a control link from the pattern, never edit the control id inside one, and never reuse the link from the line above. A control test's `ui_url` already encodes its own section and side-panel id; retyping it produces links that open the wrong control, or that are malformed and open nothing. Both failures look fine in the text and are only caught by clicking, which is exactly when a reader stops trusting the numbers beside them.
 
-**`run_svl_query` returns no link field**, so build the Discovery URL from the very query that produced the number: gzip the JSON `{"query": <the SVL query>, "queryTitle": "<label>"}`, base64url-encode it, and append it to `https://app.orcasecurity.io/discovery-c?data=`. This is the same encoding Orca uses in `app_url`, so the link lands on exactly the rows that were counted. These are the queries the user can also pin as dashboard widgets.
+**`run_svl_query` returns no link field**, so build the Discovery URL from the very query that produced the number: gzip the JSON `{"query": <the SVL query>, "queryTitle": "<label>"}`, base64url-encode it, and append it to `https://app.orcasecurity.io/discovery-c?data=`. This is the same encoding Orca uses in `app_url`, so the link lands on exactly the rows that were counted. These are also the queries the user can pin as dashboard widgets.
 
-**Where no link exists, write the console path** — `Orca Console → Inventory → filter PqcImpact = Vulnerable`. Never guess a URL from a pattern seen elsewhere: a deep link that 404s destroys confidence in every number beside it.
+> **Where no path is known, write the console path and stop.** Every destination above has a known path. For anything else, write the console navigation rather than guessing a URL: a deep link that 404s destroys confidence in every number beside it.
+
+## The PQC dashboard
+
+One of the sources this analysis draws on, and the visual version of it. Link to it in the status section and again under next steps.
+
+Its widgets are: PQC alerts by category, PQC alerts over time, top non-PQC cloud assets by risk, cloud assets by PQC impact, clusters by PQ key-exchange capability, and reused key pairs. Sections 3a, 3d and 3e cover the same ground in text. The two it adds — alerts over time, and the ranked reused key pairs — are worth pointing the user at rather than rebuilding in chat.
 
 ## Edge Cases
 
-**No PQC framework enabled.** Not a reason to return nothing — the overview and the critical items still come from the CBOM and the alerts, and that evidence is exactly the case for enabling one. Open with a line naming the situation so a missing score is not read as a perfect one, and put "enable a framework" first under next steps, naming the ones Step 1 found.
+**No PQC framework enabled.** Not a reason to return nothing — the status and critical items come from the CBOM and the alerts, and that evidence is exactly the case for enabling one. Open with a line naming the situation so a missing score is not read as a perfect one, and put "enable a framework" first under next steps, naming the ones Step 1 found.
 
 **No PQC framework available either.** Say it is not available to this tenant rather than telling the user to enable something they cannot find, and drop the line.
 
 **No `PqcImpact` data at all.** The tenant likely has no crypto scanning yet. Say so and point at coverage rather than printing zeros — "no exposure" and "no visibility" are opposite conclusions and the distinction is the whole analysis.
 
-**CBOM empty but `PqcImpact` populated, or the reverse.** Report what exists and name what is missing. The two come from different collection paths, so one can be ahead of the other.
+**One CBOM population empty and another full.** Normal, and worth a line. Cloud cryptographic assets come from configuration scanning; workload artifacts and packages come from workload scanning. An empty workload population usually means the sensor is not deployed, not that the estate has no SSH keys — check Step 2 before reporting it as zero.
 
 **No PQC alerts but the CBOM shows vulnerable crypto.** Normal and worth a line: alerts fire on specific risky patterns, while the CBOM inventories everything. Report both without implying they contradict.
 
@@ -318,9 +478,9 @@ Where a dashboard widget corresponds to a number in the overview, give the Disco
 | `get_business_units_data` | Scope the analysis (Step 0) |
 | `get_enabled_compliance_frameworks` | Which PQC frameworks are on, and their scores |
 | `get_recommended_compliance_frameworks_to_enable` | Which PQC frameworks are available but off |
-| `get_compliance_framework_control_tests` | Failing controls, as evidence for the critical items |
+| `get_compliance_framework_control_tests` | Failing controls, as evidence |
 | `get_compliance_trend_over_time` | 30-day framework trend |
-| `run_svl_query` | Every number: CBOM, exposure classification, alerts, coverage |
+| `run_svl_query` | Every number: all three CBOM populations, exposure classification, Kubernetes, alerts, coverage |
 | `discovery_search` | Only the user's own free-text follow-ups — never an analysis number |
 | `mark_asset_as_crown_jewel`, `create_business_unit`, `update_alert_status`, `snooze_alert`, `add_alert_comment`, `change_alert_score`, `verify_alert`, `list_applicable_agents`, `run_agent` | Offered under next steps; only on request |
 
