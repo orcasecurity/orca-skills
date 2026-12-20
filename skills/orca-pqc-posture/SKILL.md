@@ -6,16 +6,23 @@ trigger: When user asks about post-quantum cryptography exposure, quantum readin
 
 # Orca PQC Readiness Skill
 
-The question this answers is **"what is the current status of our cryptography, and what should we fix?"**
+The question this answers is **"what is the current status of our post quantum cryptography, and what should we fix first?"**
 
 Deliver an analysis in four parts:
 
 1. **Status** — where the organization stands.
-2. **What to fix** — the most critical items, ranked.
-3. **Detailed analysis** — the evidence, split by where the cryptography lives.
+2. **What to fix first** — the most critical items, ranked.
+3. **Detailed analysis** — the evidence for each prioritized item mentioned in part 2.
 4. **Next steps** — remediation, a transition plan, and the actions available.
 
-> **The analysis is the product; the framework is one input.** A compliance framework score is evidence, not structure, and it does not lead the report. A user asking where their cryptography stands wants to know what to do about it, not how one framework grades it. Lead with the cryptography itself, and let the framework take its place among the other sources.
+> **The analysis is the product; use these sources to provide it:**
+- **CBOM — cloud cryptographic assets.** Algorithms, key lengths and the `PqcImpact` split on cloud resources.
+- **CBOM — workload cryptographic artifacts.** SSH keys, key pairs, authorized keys, sensitive key files and web server certificates across eight models.
+- **CBOM — cryptography installed packages.** The crypto libraries running on workloads, and their versions.
+- **PQC alerts.** Open alerts carrying the `PQC` label, by severity.
+- **PQC-related compliance frameworks.** Score, 30-day trend and failing controls for each enabled one; the available-but-not-enabled ones by name.
+- **Kubernetes versions.** Which managed clusters can negotiate hybrid post-quantum key exchange.
+- **Coverage — what Orca can actually see.** Check this before trusting any number. If workload scanning is not deployed, the CBOM returns zero SSH keys: that looks clean but means blind.
 
 ## Usage
 
@@ -31,7 +38,7 @@ Or natural language:
 
 ## Step 0: Scope the analysis
 
-Ask what the analysis should cover **before** running anything, unless the user's own request already named a scope ("for the Payments BU", "in our AWS prod account") — in that case use it and skip the question.
+Ask whether the analysis should be scoped to a specific account or business unit **before** running anything, unless the user's own request already named a scope ("for the Payments BU", "in our AWS prod account") — in that case use it and skip the question.
 
 ```
 get_business_units_data:
@@ -57,6 +64,8 @@ Stable properties of the Orca data model — rely on them rather than rediscover
 - **`PqcImpact`** classifies a cloud asset's quantum exposure. Values are exactly **`Vulnerable`**, **`Weakened`**, **`Resistant`**. Those are the API strings — query with them exactly. On screen, label them *quantum-vulnerable*, *quantum-weakened*, *quantum-resistant*: a bare "Weakened" under a quantum heading reads as a general weakness rating rather than a statement about quantum exposure.
 - **PQC alerts** carry the label **`PQC`**.
 - **The CBOM has three tabs, and they are three different models.** `Orca Console → Explore → CBOM` presents **Cloud Cryptographic Assets**, **Workload Cryptographic Artifacts** and **Cryptography Installed Packages**. There is no CBOM MCP tool; query each model directly and link to the page.
+- **The PQC dashboard** is a ready-made view of this data at `/dashboard/pqc`. Link to it rather than rebuilding it in text.
+- **PQC frameworks are plural.** Six are available today — the Orca PQC framework, NIST FIPS 203, 204 and 205, CNSA 2.0, and the EU Cyber Resilience Act — and more are planned. Resolve them all (Step 1); never assume there is one.
 
 | CBOM tab | Page | Model | Crypto fields |
 |---|---|---|---|
@@ -360,7 +369,7 @@ The paragraph is the part a leader reads. Say what the numbers mean together —
 
 > **Say what a percentage is a percentage of.** A figure like "X of Y assessed" counts assets Orca has classified, not the whole estate. Dividing by total inventory folds in everything never assessed, which understates exposure and flatters the reader.
 
-### 2. What to fix
+### 2. What to fix first
 
 The most critical items, ranked by Step 4. Five or so, each one a real piece of work rather than a control test. Each carries:
 
@@ -383,17 +392,19 @@ Do not list every failing control here. End the section with one line stating th
 
 ### 3. Detailed analysis
 
-The evidence, split by where the cryptography lives. These are the three CBOM tabs plus compliance, so a reader can take any section straight to the console.
+**One subsection per item in section 2, in the same order and under the same name.** Section 2 says what to fix and why; this is the evidence behind each of those items, for a reader who wants to check the work or hand the item to whoever will do it.
 
-**Cloud cryptographic assets.** Algorithms and key lengths by family, the `PqcImpact` split, and the Kubernetes PQ key-exchange readiness. Name the leading algorithms and the assets carrying them.
+For each item, give what section 2 had no room for:
 
-**Workload cryptographic artifacts.** SSH keys by type and length. Lead with anything below RSA-2048. Note key reuse and unencrypted private keys where they appear.
+- **The breakdown** — the counts behind the headline figure, by algorithm, key length, version or asset type, from whichever population the item came out of.
+- **Where it sits** — the accounts, clusters, images or repositories carrying it, and any concentration worth naming.
+- **The supporting controls and alerts** — the failing controls and alert counts that belong to this item, with their links. This is where framework detail belongs.
 
-**Cryptography installed packages.** The libraries by source package, then the version spread for the dominant one. Call out end-of-life versions by name and say what they cannot do — no TLS 1.3, no path to PQ hybrid — rather than only that they are old.
+> **Do not reorganize the evidence by data source.** The populations are how the data was gathered, not how it gets fixed. A reader who has just been told to retire 131 RSA-1024 keys wants those keys' breakdown under that heading — not a workload-artifacts section they have to re-assemble the item from.
 
-**Compliance frameworks.** Each enabled framework, its score, its 30-day trend and its weakest section. The failing controls grouped by section. This is where framework detail belongs.
+A framework trend, a Kubernetes split or a population count that supports no item in section 2 stays in section 1 and does not reappear here.
 
-Keep each section to what the reader can act on. A section with nothing notable gets one line, not a table of zeros.
+Keep each subsection to what the reader can act on. An item whose evidence is one line gets one line, not a table of zeros.
 
 ### 4. Next steps
 

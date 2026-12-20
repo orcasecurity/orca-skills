@@ -1642,8 +1642,8 @@ how much RSA-2048 do we still have?
 **Example output:** plain text in chat, four parts, with a shareable artifact report offered at the end.
 
 1. **Status** — a short plain-language read, then the three crypto populations with their counts, classically broken crypto, the quantum-vulnerable / weakened / resistant split from `PqcImpact`, post-quantum adoption and Kubernetes PQ readiness, open PQC alerts by severity, each framework score and trend in a line or two, and any coverage gap.
-2. **What to fix** — around five real pieces of work, ranked, each with its scope, why it matters now, and a link to the page holding it. A quick win is called out where one exists.
-3. **Detailed analysis** — the evidence split by where the crypto lives: cloud cryptographic assets, workload cryptographic artifacts, cryptography installed packages, and compliance frameworks.
+2. **What to fix first** — around five real pieces of work, ranked, each with its scope, why it matters now, and a link to the page holding it. A quick win is called out where one exists.
+3. **Detailed analysis** — one subsection per item in part 2, in the same order: the counts behind the headline figure, where it sits, and the failing controls and alerts supporting it.
 4. **Next steps** — a phased transition plan with a "done when" per phase, remediation plus interim mitigation per item, and offered actions: publish a report, drill in, build a dashboard, enable a framework, export the CycloneDX CBOM, mark crown jewels, act on alerts, run an agent.
 
 [Full Documentation →](skills/orca-pqc-posture/)
