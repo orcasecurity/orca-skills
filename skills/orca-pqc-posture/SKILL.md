@@ -197,6 +197,17 @@ run_svl_query:
   limit: 50
 ```
 
+**Google-managed service account keys.** GCP service account keys are often the largest cloud type, and most of them are usually `SYSTEM_MANAGED`: Google creates, rotates and holds them, and the customer cannot migrate them. Split them before counting migration work:
+```
+run_svl_query:
+  query: {"type":"object_set","models":["Inventory"],
+          "with":{"type":"operation","operator":"and","values":[<CLOUD_TAB_BASE>,
+            {"key":"Type","type":"str","operator":"in","values":["GcpIamServiceAccountKey"]}]}}
+  group_by: ["KeyType"]
+  limit: 50
+```
+Rank and plan only the `USER_MANAGED` keys. Report the `SYSTEM_MANAGED` ones in one line as Google's to migrate, not the customer's, and leave them out of the RSA-2048 migration count in section 2 and the transition plan. The cloud tab total and the algorithm breakdown still include them, because the tab does.
+
 `AlgorithmKeyLength` returns values like `RSA-2048`, `ECDSA-256`, `AES-256`, `SLH-DSA-SHA2-128S`. Group them into families and say what each means:
 
 - **Public-key algorithms** — RSA, ECDSA, ECDH, DH, at any key length. Broken by Shor's algorithm; a longer key does not help. These are what the 2030 and 2035 deadlines are about.
@@ -256,6 +267,23 @@ The rows come back most-reused first, so the top ones are the keys worth naming.
 
 Report both: the ratio as the headline, and the top few fingerprints with their counts as the actionable part. A fingerprint is not meaningful to a reader on its own, so name what carries it.
 
+**Separate bundled test and sample keys before ranking.** Packages ship sample keys for their own test suites and demos: Python's test certificates, gevent, m2crypto, paramiko, gsutil, Node modules. They are often most of the RSA-1024 keys, most of the unencrypted private keys and the most-reused fingerprints, and none of them is anyone's real key. Group each finding by file path:
+```
+run_svl_query:
+  query: {"type":"object_set","models":["SshKey"],
+          "with":{"type":"operation","operator":"and","values":[
+            {"key":"KeyType","type":"str","operator":"in","values":["RSA"]},
+            {"key":"KeyLength","type":"int","operator":"lt","values":[2048]}]}}
+  group_by: ["KeyFileName"]
+  order_by: ["-COUNT"]
+  limit: 200
+```
+Run the same grouping for the unencrypted private keys (group by `IsPrivate`, `IsEncrypted` and `KeyFileName`) and look up the path of each top reused fingerprint.
+
+Treat a key as **bundled** when a directory in its path is `test`, `tests`, `test_data`, `testdata`, `demo`, `demos`, `example`, `examples` or `samples`, or it sits under `/usr/share/doc/`, `site-packages/`, `node_modules/` or a package cache such as `pkgs/`, or it is a placeholder such as `snakeoil`. Match whole directory names, not substrings: `/home/testuser/.ssh/authorized_keys` and `/home/alice/.ssh/test_key.pem` are real keys. A key in a home directory's `.ssh`, or any `authorized_keys` file, is always real.
+
+Report each finding as the real count first and the bundled count after it, for example "128 RSA-1024 keys: 21 real (authorized keys and private keys in home directories), 107 sample files bundled with packages". **Rank only the real ones** in Step 4. The bundled ones get one line under the item, since removing them from images is cheap hygiene, but they are not access risk. Name a reused fingerprint by what its file is, and drop it from the top findings when it is a bundled test file.
+
 > **Several `SshKey` fields can be grouped but not filtered.** `IsPrivate` and `IsEncrypted` are rejected in a `with` clause with `Unknown field`, while `group_by` accepts them. Group by the field and read the rows rather than filtering on it.
 
 ### 3c. Cryptography installed packages
@@ -275,22 +303,30 @@ run_svl_query:
 
 > **Do not substitute a hand-written list of library names.** Guessing at `openssl`, `gnutls`, `nettle` and the rest misses what Orca actually labels — `gnutls28`, `crypto-policies`, `p11-kit`, `curl` and others — and produces a number that disagrees with the console tab the reader is being sent to.
 
-Then drill into the versions of whichever library dominates, usually OpenSSL:
+Then drill into the versions of whichever library dominates, usually OpenSSL. Keep the `cryptography` label in the query so the count matches the tab the link opens, and include every source package the library ships under (OpenSSL also appears as `openssl1.0`):
 
 ```
 run_svl_query:
   query: {"type":"object_set","models":["InstalledPackage"],
-          "with":{"type":"str","key":"SourcePackage","operator":"in","values":["openssl"]}}
+          "with":{"type":"operation","operator":"and","values":[
+            {"type":"json","key":"Labels","at_key":[[]],"operator":"eq","values":["cryptography"]},
+            {"type":"str","key":"SourcePackage","operator":"in","values":["openssl","openssl1.0"]}]}}
   group_by: ["Version"]
   order_by: ["-COUNT"]
-  limit: 100
+  limit: 200
 ```
+
+> **Compare the rows returned with `total_items`.** Version strings are distribution-specific, so a large estate easily has more than 100 buckets. If `total_items` is larger than the rows returned, page with `offset` until you have them all: a missing bucket reads as zero installs on that version.
 
 Version strings are distribution-specific (`1.0.2k-24.amzn2.0.2`, `3.3.5-3.azl3`) — read the upstream version from the front. What matters:
 
 - **OpenSSL 1.0.x** — 1.0.1 reached end of life in December 2016, 1.0.2 in December 2019. No TLS 1.3, and no path to hybrid post-quantum key exchange. These are not a 2030 problem; they are unsupported software handling live traffic.
 - **OpenSSL 1.1.1** — end of life September 2023, no TLS 1.3 PQ hybrid support.
-- **OpenSSL 3.x** — supported, and the only line where PQ key exchange arrives.
+- **OpenSSL 3.0 to 3.4** — also end of life: 3.0 (the old LTS) in September 2026, 3.1 in March 2025, 3.2 in November 2025, 3.3 in April 2026, 3.4 in October 2026. Do not call these "supported" because they are 3.x.
+- **OpenSSL 3.5** — the current LTS, supported until April 2030, and the first release with ML-KEM, ML-DSA and SLH-DSA built in. **This is the minimum target.** Count everything below it as end of life or a migration blocker.
+- **Later releases** (3.6 and the 4.x line) — non-LTS, each supported for about 13 months; 3.6 ended in November 2026.
+
+These dates move. Check the [OpenSSL release strategy](https://openssl-library.org/policies/releasestrat/) or [endoflife.date](https://endoflife.date/openssl) when a run's date is past one of them, rather than trusting this list.
 
 `ReachabilityStatus` separates a library that is actually loaded from one merely present on disk. Where it is populated, say so — a reachable EOL library outranks a dormant one.
 
@@ -355,7 +391,7 @@ Useful fields on a control test: `rule`, `description`, `recommendation`, `remed
 
 Rank by, in order:
 
-1. **Classically broken already** — RSA below 2048 bits, SHA-1, TLS 1.0/1.1, end-of-life cryptography libraries. Not a quantum problem; a today problem. This is where sections 3b and 3c usually land, and it is why they are not optional.
+1. **Classically broken already** — RSA below 2048 bits, SHA-1, TLS 1.0/1.1, end-of-life cryptography libraries (for OpenSSL, anything below 3.5). Count only real keys here, not the bundled test and sample keys separated in 3b. Not a quantum problem; a today problem. This is where sections 3b and 3c usually land, and it is why they are not optional.
 2. **Harvest now, decrypt later** — traffic an adversary can record today and decrypt once a quantum computer exists. Transport without forward secrecy (RSA key exchange), unencrypted connections, and anything carrying data that must stay confidential past 2030.
 3. **The 2030 migration** — NIST IR 8547 deprecates classical public-key cryptography in **2030** and disallows it in **2035**. CNSA 2.0 sets earlier, per-category dates for national security systems. This is the bulk RSA-2048 population.
 4. **Crypto-agility blockers** — keys that cannot be rotated, platform-managed keys that cannot be re-pointed, libraries too old to ever offer PQ algorithms. These do not expose anything by themselves; they prevent every fix above from being possible.
