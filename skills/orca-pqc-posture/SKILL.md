@@ -69,11 +69,24 @@ Stable properties of the Orca data model — rely on them rather than rediscover
 
 | CBOM tab | Page | Model | Crypto fields |
 |---|---|---|---|
-| Cloud Cryptographic Assets | `/cbom/cloud-cryptographic-assets` | `Inventory` | `Algorithm`, `KeyLength`, `AlgorithmKeyLength`, `PqcImpact` |
+| Cloud Cryptographic Assets | `/cbom/cloud-cryptographic-assets` | `Inventory`, restricted to the tab's base filter (below) | `Algorithm`, `KeyLength`, `AlgorithmKeyLength`, `PqcImpact` |
 | Workload Cryptographic Artifacts | `/cbom/workload-cryptographic-artifacts` | eight models, below | `KeyType`, `KeyLength`, `IsEncrypted`, `IsPrivate`, `KeyFileName`, `Sha256Fingerprint` |
 | Cryptography Installed Packages | `/cbom/cryptography-installed-packages` | `InstalledPackage` | `SourcePackage`, `Name`, `Version`, `PURL`, `ReachabilityStatus` |
 
 Pages are under `https://app.orcasecurity.io`.
+
+The cloud tab is not all of `Inventory`. Its rows are the inventory in the `Encryption and Secrets` category, minus the secret types. Every query that reports a cloud-cryptographic-assets figure starts from this clause, so that the number matches the tab the reader is sent to:
+```
+{"type":"operation","operator":"and","values":[
+  {"type":"str","key":"NewCategory","operator":"eq","values":["Encryption and Secrets"]},
+  {"type":"str","key":"Type","operator":"not_in","values":[
+    "AwsSecretsManagerSecret","AzureKeyVaultSecret","GcpSecretManagerSecret",
+    "AwsSystemsManagerParameter","K8sSecret","AwsApiGatewayApiKey","GcpApiKey",
+    "OciIamCustomerSecretKey","OciIamAuthToken","GcpSecretManagerSecretVersion",
+    "VercelAccessToken","VercelEnvironmentVariable","SupabaseFunctionSecret",
+    "Base44ApiKey","Base44Secret"]}]}
+```
+The workload tab and the packages tab need no extra clause: their populations are exactly the queries in 3b and 3c.
 
 The workload tab spans **eight** models, not one: `SshKey`, `AssetSshKeyPair`, `SshAuthorizedKey`, `SshAuthorizedKeyFile`, `SSHConfigurationFile`, `SensitiveKeyFile`, `AwsKeyPair` and `WebServerSslCertificate`. Querying `SshKey` alone returns a minority of the tab and under-reports the population the console shows.
 
@@ -116,7 +129,7 @@ Also match any framework whose name contains `post quantum`, `post-quantum`, `pq
 
 > **`get_enabled_compliance_frameworks` is the authority on what is enabled.** Build the "available to enable" list only from candidates whose `id` is absent from the enabled results, whatever the recommendation response's own `active` flag says. If nothing survives, say nothing — never explain in the report which tool returned what.
 
-Useful fields: `display_name`, `id`, `is_ready`, `ui_url`. `ui_url` is null on an inactive framework, so point at `Orca Console → Compliance → Framework Settings` rather than a dead link.
+Useful fields: `display_name`, `id`, `is_ready`, `ui_url`. `ui_url` is null on an inactive framework, so link it to the framework settings page searched to its name, `/modules/compliance-frameworks-settings?search=<URL-encoded name>`, rather than a dead link.
 
 ## Step 2: Check coverage before reporting numbers
 
@@ -134,7 +147,7 @@ Two coverage gaps change what the analysis means, and both are invisible unless 
 - **Sensor-based detection.** Workload cryptographic artifacts and installed packages come from workload scanning. Accounts scanned without it return cloud configuration crypto only — which is exactly the gap that hides the weak SSH keys and old libraries.
 - **AppSec / code repositories.** These appear under the `shiftleft` provider. PQC labels apply to code findings too, so a tenant with no `shiftleft` accounts is missing crypto in source, dependencies and CI entirely.
 
-If either is absent, say so in the status section — for example *"No code repositories onboarded, so crypto in source and dependencies is not covered."* Do not report a clean number from a half-covered estate without that line.
+If either is absent, say so in the status section, with a link to the page where it gets fixed — for example *"No [code repositories](https://app.orcasecurity.io/shift-left/code-repositories) onboarded, so crypto in source and dependencies is not covered."* A missing sensor links to the [Account Center](https://app.orcasecurity.io/account/cloud-accounts). Do not report a clean number from a half-covered estate without that line.
 
 ## Step 3: Gather the numbers
 
@@ -142,7 +155,19 @@ Run these in parallel. All are independent.
 
 ### 3a. Cloud cryptographic assets
 
-**Exposure classification.**
+`<CLOUD_TAB_BASE>` below stands for the two clauses of the cloud tab's base filter under Core Facts. Put them in the `and` alongside the query's own clause.
+
+**The tab total.** This is the cloud line in the status section.
+```
+run_svl_query:
+  query: {"type":"object_set","models":["Inventory"],
+          "with":{"type":"operation","operator":"and","values":[<CLOUD_TAB_BASE>]}}
+  group_by: ["Type"]
+  order_by: ["-COUNT"]
+  limit: 50
+```
+
+**Exposure classification.** This runs over the **whole** inventory, not the tab, because `PqcImpact` is set on assets outside the crypto category too. Its link goes to the Inventory page, not the CBOM.
 ```
 run_svl_query:
   query: {"type":"object_set","models":["Inventory"],
@@ -152,19 +177,23 @@ run_svl_query:
   limit: 50
 ```
 
-**Algorithms and key lengths.** The second grouping is what makes an item actionable.
+**Algorithms and key lengths**, within the tab. The second grouping is what makes an item actionable.
 ```
 run_svl_query:
   query: {"type":"object_set","models":["Inventory"],
-          "with":{"key":"Algorithm","type":"str","operator":"exists"}}
+          "with":{"type":"operation","operator":"and","values":[<CLOUD_TAB_BASE>,
+            {"key":"Algorithm","type":"str","operator":"exists"}]}}
   group_by: ["Algorithm"]
+  order_by: ["-COUNT"]
   limit: 50
 ```
 ```
 run_svl_query:
   query: {"type":"object_set","models":["Inventory"],
-          "with":{"key":"AlgorithmKeyLength","type":"str","operator":"exists"}}
+          "with":{"type":"operation","operator":"and","values":[<CLOUD_TAB_BASE>,
+            {"key":"AlgorithmKeyLength","type":"str","operator":"exists"}]}}
   group_by: ["AlgorithmKeyLength"]
+  order_by: ["-COUNT"]
   limit: 50
 ```
 
@@ -337,15 +366,15 @@ Within a rank, order by exposure and by breadth — how many assets one change c
 
 ## Output
 
-**Plain text in chat by default.** At the end, offer a shareable report as an artifact with charts; build it only if the user accepts.
+**Plain text in chat by default.** The analysis's last line is always the artifact offer (see "Closing: offer the artifact" under Next steps). Build the artifact only if the user accepts.
 
 > **Keep it short enough to be read.** Budget: status is a paragraph plus one line per bullet; what to fix is five items of about two sentences each; detailed analysis is a few lines per population; next steps is the plan, the remediation list and three or four offers. A reader who has to scroll through a wall of linked figures stops reading, and the analysis is wasted. Depth belongs behind the links, not in the text — every number is one click from the page holding the rest.
 
 > **Never put any part of the analysis inside a code fence.** A fenced block renders `[link](url)` as literal text, so every link in it dies. Emit it as ordinary chat text with consistent formatting throughout — do not fence one section for alignment and leave the rest as markdown, which breaks that section's links and reads as two documents stapled together.
 
-> **Every number carries a link** back to the Orca page holding the data, rendered as a real markdown link. A bare `[link]` placeholder in the output makes every figure look sourced when none are, which is worse than no links at all.
+> **Every number carries a link** back to the Orca page holding the data, filtered to exactly the rows counted (see Links), rendered as a real markdown link. A bare `[link]` placeholder in the output makes every figure look sourced when none are, which is worse than no links at all.
 
-Open with a single line of scope and date — what was analyzed, how many cloud accounts, when. No preamble beyond that, and no notes about which tools ran or what they returned.
+Open with a single line of scope and date — what was analyzed, how many cloud accounts, when. The account count links to the Account Center, `/account/cloud-accounts`; a business-unit scope names the unit. No preamble beyond that, and no notes about which tools ran or what they returned.
 
 > **Report findings, not the process of finding them.** No "I missed this in my first pass", no closing caveat about what the links do or do not point at, no account of which query produced which figure. Correct a mistake silently by stating the right answer. The reader asked where they stand, not how the work went.
 
@@ -360,8 +389,9 @@ Lead with the cryptography, not the framework:
 - **Quantum exposure** — the `PqcImpact` split. This is the only place the words quantum-vulnerable, quantum-weakened and quantum-resistant appear.
 - **Post-quantum adoption** — how much of the estate already runs a PQ algorithm, and the Kubernetes PQ key-exchange split.
 - **Open PQC alerts**, with the severity split.
-- **Compliance** — each enabled PQC framework with its score and 30-day trend, and the available-but-not-enabled ones named. **One or two lines.** It belongs here as one input among several, not as the headline.
-- **Coverage gaps**, if Step 2 found any.
+- **Compliance** — each enabled PQC framework with its score and 30-day trend, each score linked to the framework's `ui_url`, and the available-but-not-enabled ones named, each linked to the framework settings page searched to its name. **One or two lines.** It belongs here as one input among several, not as the headline.
+- **Coverage gaps**, if Step 2 found any, each linked to the page that closes it.
+- **The PQC dashboard** — one line linking to `/dashboard/pqc`.
 
 > **Name the leaders, not the whole population.** A bullet gives its total and the two or three largest members, then stops. "246 cloud cryptographic assets — RSA 154, AES 89, ECDSA 2" beats a seven-item inventory the reader has to parse, and the linked page already holds the full breakdown.
 
@@ -397,7 +427,7 @@ Do not list every failing control here. End the section with one line stating th
 For each item, give what section 2 had no room for:
 
 - **The breakdown** — the counts behind the headline figure, by algorithm, key length, version or asset type, from whichever population the item came out of.
-- **Where it sits** — the accounts, clusters, images or repositories carrying it, and any concentration worth naming.
+- **Where it sits** — the accounts, clusters, images or repositories carrying it, and any concentration worth naming. Link each one you name to its own page: the asset's `ui_url` (`/inventory/<asset_id>`) from the record that carries it.
 - **The supporting controls and alerts** — the failing controls and alert counts that belong to this item, with their links. This is where framework detail belongs.
 
 > **Do not reorganize the evidence by data source.** The populations are how the data was gathered, not how it gets fixed. A reader who has just been told to retire 131 RSA-1024 keys wants those keys' breakdown under that heading — not a workload-artifacts section they have to re-assemble the item from.
@@ -410,9 +440,9 @@ Keep each subsection to what the reader can act on. An item whose evidence is on
 
 Three parts, in this order.
 
-**A transition plan.** Phase the work against the ranking from Step 4, with a "done when" for each phase so progress is measurable. Hygiene and what is broken today first, then the crypto-agility blockers, then the migration itself.
+**A transition plan.** Phase the work against the ranking from Step 4, with a "done when" for each phase so progress is measurable. A count in a phase carries the same filtered link it had in section 2, so the reader can open the list the phase clears. Hygiene and what is broken today first, then the crypto-agility blockers, then the migration itself.
 
-**Remediation and mitigation.** For each critical item: the fix, and what reduces exposure *until* the fix lands. The mitigation matters because most PQC migration is slow, and a user who cannot act this quarter still needs something to do. Take the fix from the control's `recommendation`, `remediation_console` and `remediation_cli` fields rather than writing it from scratch.
+**Remediation and mitigation.** For each critical item: the fix, and what reduces exposure *until* the fix lands. The mitigation matters because most PQC migration is slow, and a user who cannot act this quarter still needs something to do. Take the fix from the control's `recommendation`, `remediation_console` and `remediation_cli` fields rather than writing it from scratch, and link the control by its `ui_url`.
 
 **What to offer next.** Close with **three or four bullets**, each one thing the user can ask for next.
 
@@ -421,16 +451,16 @@ Three parts, in this order.
 Write each as a bullet starting with a verb, naming what the user gets:
 
 - Pull the full list of failing controls across both frameworks
-- Publish this as a shareable report
 - Enable the three PQC frameworks you are not tracking yet
+
+The artifact is not one of these bullets. It gets its own closing line, below.
 
 | Capability | How |
 |---|---|
-| Publish this as a shareable report | An artifact with charts — the status numbers, the algorithm and key-length breakdowns, the framework trend. Offer it once, at the end; build it only if the user accepts. |
 | Drill into any item | `discovery_search` or `run_svl_query` for the assets behind it |
 | Build a custom dashboard | Give the Discovery query behind each number so the user can pin it as a widget. Point at `Orca Console → Dashboards`, and at `/dashboard/pqc` for the ready-made view. |
-| Enable a PQC framework | Name the ones Step 1 found available but not enabled. `Orca Console → Compliance → Framework Settings` |
-| Export the CycloneDX CBOM | `Orca Console → Explore → CBOM → Export` |
+| Enable a PQC framework | Name the ones Step 1 found available but not enabled, each linked to `/modules/compliance-frameworks-settings?search=<URL-encoded name>` |
+| Export the CycloneDX CBOM | Link the CBOM page, `/cbom/cloud-cryptographic-assets`, and say the Export button is there |
 | Mark crown jewels | `mark_asset_as_crown_jewel` |
 | Create a business unit to track the migration | `create_business_unit` |
 | Act on PQC alerts | `update_alert_status`, `snooze_alert`, `add_alert_comment`, `change_alert_score`, `verify_alert` |
@@ -438,9 +468,50 @@ Write each as a bullet starting with a verb, naming what the user gets:
 
 > **Every one of these is an offer.** This skill analyzes; it does not change the tenant on its own. Ask before calling anything that writes — marking a crown jewel, creating a business unit, changing an alert, running an agent — and say what it will do. Someone who asked where they stand on PQC did not ask you to edit their inventory.
 
+### Closing: offer the artifact
+
+End every analysis with this line, after the next-step bullets, and with nothing after it:
+
+> Want this as a shareable dashboard? I can put it in an artifact: the headline figures, what to fix first, charts for each population and the transition plan, with every number linked to its Orca page.
+
+Offer it once. If the user accepts, build it as described below. If the client cannot create artifacts (no artifact tool, or the user is in a terminal without one), skip the line rather than offer something you cannot deliver.
+
+### The artifact
+
+A one-page dashboard holding the same analysis as the chat text. It adds no new findings and leaves none out. Where a dashboard artifact type is offered (the "Data" type on claude.ai), build from it. Otherwise build a single self-contained HTML page with the same layout.
+
+**Data.** Use a snapshot of this run's figures, not live queries, so the page shows what the analysis said. Store each figure set as its own dataset, with a title, a one-line description and a `link` to the filtered Orca page it came from. **Give every row a `url` column** holding the full filtered link for that row, the same URL its number carried in the chat text, so the page can make each bar and table row clickable. Store the ranked priorities as a dataset too, and describe it as written by Claude from the analysis, not returned by a query.
+
+**Layout, top to bottom:**
+
+1. **Header.** Title "Post-Quantum Cryptography Posture". Under it a subline: scope · cloud accounts and providers · date. Then a two- or three-sentence takeaway paragraph with its key figures inline.
+2. **Four headline tiles.** Each has a label, one large figure and a short caption. Pick the four figures that lead section 2. Mark the captions of anything breakable today (unencrypted private keys, RSA-1024, end-of-life OpenSSL) in the danger color.
+3. **What to fix first.** A table of the five ranked items from Step 4: the item, its count and why it ranks there. Add a one-line "Quick win" note under it when one exists.
+4. **The crypto estate.** A two-column grid of cards: SSH key strength, OpenSSL by release line (end-of-life lines marked), workload cryptographic artifacts and cryptography libraries. Each card has an `h3`, a one-line note saying what to read from it, and a bar chart.
+5. **Quantum exposure.** The same grid: cloud assets by quantum impact, cloud cryptographic assets by algorithm, Kubernetes clusters that can or cannot do hybrid PQ key exchange, and a table of the most-reused SSH key fingerprints.
+6. **Alerts and compliance.** Open PQC alerts by severity, and failing controls by framework section with the score. Add a note naming the PQC frameworks available but not enabled.
+7. **Transition plan.** Three phase cards (stop the bleeding, unblock agility, migrate), each ending with a "Done when" line.
+8. **Mitigations until the fixes land.** A short list.
+9. **Notes.** Small print at the bottom covering scope, coverage, the fact that quantum impact and the crypto inventory count different populations, what the percentages are taken over, and the snapshot date.
+
+**Style.** Serif title and sans-serif body, using the artifact's theme tokens for color, size and spacing rather than fixed values, so the page works in light and dark. Use cards on a plain background, horizontal bars rather than pies, and one accent color, with the danger color only for what is breakable today. Keep the page print-safe: cards and tiles must not split across pages.
+
+**Links.** The page has the same links as the chat text, and more of them, never fewer. Every figure is a clickable link to the same filtered CBOM, Inventory, Alerts or asset page as in the chat text (see Links): the account count in the subline, every number in the takeaway, every tile, every population total, every chart bar's value, every table count and score, and every named asset, account, control and framework. The only figure without one is the snapshot date.
+
+- **Write each as a plain `<a href="https://app.orcasecurity.io/…" target="_blank" rel="noopener">`** with the full absolute URL. The artifact runs in a sandboxed frame, so a relative path, `window.open` or a click handler that navigates does not work; a plain anchor does.
+- **A dataset's `link` is not a link on the page.** In a dashboard type it shows only as the dataset's source, and it points at one page for the whole set. Each figure needs its own anchor, so a drawing that writes a number writes an `<a>` around it, and a chart bar or table row takes its href from the row's `url` column.
+- **The number is the anchor, not only its label.** Linking a bar's name or a table row's item while leaving its count as plain text is the usual way a dashboard ends up looking unlinked. Wrap the value itself in the `<a>`, and the label too where it names something.
+- **A calculated figure links to the population it was calculated from.** A total, a share or a sum (end-of-life OpenSSL installs, the quantum-vulnerable percentage, open alerts across severities) has no row and so no `url`. Give the element that draws it the link explicitly: the end-of-life share goes to the packages tab filtered to the end-of-life versions, the quantum-vulnerable share to Inventory filtered to `Vulnerable`, the alert total to the open PQC alerts with no `RiskLevel` clause.
+- **Each row's `url` filters to that row alone.** An alert-severity bar links to that one severity, not to a critical-and-high list beside a critical-only count. The rule under Links about matching the filter to the number applies row by row.
+- **Make links look like links.** An underline in the border color reads as no link at all. Underline anchors in a visible muted color, thicken it on hover, and use a dotted underline on numbers so figures read as clickable without turning the page blue.
+- **The layout above says nothing about links.** A dashboard built from it can show every figure without one, which is the failure to avoid. Take the layout from it and the links from this list.
+- **Check before publishing.** Count the anchors in the page against the figures it shows. A figure without an anchor is a bug, so fix it before handing the page over.
+
+After publishing, give the user the link and two lines: the page is private until they share it, and the figures are a snapshot from this run.
+
 ## Links
 
-**Send the reader to the PQC product pages, not only to Discovery.** A Discovery link is the right destination for a specific count — it lands on exactly the rows counted. It is the wrong destination for navigation: a user who wants to explore their cryptography should arrive at the CBOM, the dashboard or the alerts list, where the product has already built the view.
+**Send every number to the CBOM or the Inventory page, filtered to the rows it counts.** "131 RSA-1024 keys" links to the workload tab showing those 131 keys, not to the whole tab and not to Discovery. A reader who clicks a figure should land on a list whose count is that figure, in the product view the CBOM already built. Discovery is the fallback, only for a figure no page can filter to.
 
 All paths below are under `https://app.orcasecurity.io`.
 
@@ -453,7 +524,46 @@ All paths below are under `https://app.orcasecurity.io`.
 | The PQC dashboard | The status section, and again under next steps | `/dashboard/pqc` |
 | A compliance framework | Each framework score | `ui_url` from `get_enabled_compliance_frameworks` |
 | A single failing control | Each item in the detailed analysis | `ui_url` from the control test |
-| A specific number | Any count the reader may want to verify | The Discovery URL built from the query that produced it |
+| A specific number | Any count in the analysis | The CBOM tab or Inventory page with a `filters` parameter, below; Discovery only as the fallback |
+| One asset, account, cluster or image | A named asset in the detailed analysis, a reused key's host, a cluster on an old version | The record's `ui_url`, `/inventory/<asset_id>` |
+| Connected cloud accounts | The account count in the opening line, a missing sensor | `/account/cloud-accounts` (Account Center) |
+| Code repositories | The coverage gap when no `shiftleft` accounts exist | `/shift-left/code-repositories` |
+| A framework that is not enabled | Each one named under Compliance, and the "enable a framework" offer | `/modules/compliance-frameworks-settings?search=<URL-encoded name>` |
+
+**Filtered CBOM and Inventory links.** Every one of these pages reads a `filters` query parameter: a URL-encoded JSON array of filter clauses, the same shape as the alerts link below. Append `?filters=<url-encoded array>` to the page path.
+
+- **A clause** is `{"key": <field>, "id": <id>, "value": {"condition": <op>, "values": [...]}}`. Use the predefined id where the field has one (`$account` `def0`, `Type` `def7`, `BusinessUnits.Name` `def13`, `PqcImpact` `def14`) and any unique short string otherwise.
+- **Conditions:** `in` for a list of string values, `eq` for one value or a boolean, `lt` / `lte` / `gt` / `gte` for a number such as `KeyLength`. Values are the exact strings the grouped query returned (`RSA-2048`, `Vulnerable`), never retyped or re-cased.
+- **On a CBOM tab, also include that tab's default filters**, as `{"key", "id"}` with no `value`, ahead of your own. The page normally writes them into the URL itself, and leaving them out can drop them from the filter bar:
+  - Cloud: `$account` `def0`, `BusinessUnits.Name` `def13`, `Type` `def7`, `PqcImpact` `def14`
+  - Workload: `$account` `def0`, `BusinessUnits.Name` `def13`, `PqcImpact` `def14`
+  - Packages: `$account` `def0`, `BusinessUnits.Name` `def13`, `Name` (any id)
+- **The Inventory page** fills in its own defaults, so give only your clauses.
+
+**Pick the page whose population is the query's population.** Each page applies its own base and your clauses narrow it, so the link matches the count only when the query had the same base:
+
+| The number came from | Link to | Clauses to add |
+|---|---|---|
+| 3a, the tab total or an `Algorithm` / `AlgorithmKeyLength` bucket | `/cbom/cloud-cryptographic-assets` | That bucket, e.g. `AlgorithmKeyLength` `in ["RSA-2048"]`; none for the total |
+| 3a, a `PqcImpact` bucket (whole inventory) | `/inventory` | `PqcImpact` `in [<the bucket>]` |
+| 3b, a workload model or key strength | `/cbom/workload-cryptographic-artifacts` | `Type` `in ["SshKey"]`, plus `KeyType` and `KeyLength` as counted |
+| 3b, a reused key | `/cbom/workload-cryptographic-artifacts` | `Sha256Fingerprint` `eq <fingerprint>` |
+| 3c, a library or a version | `/cbom/cryptography-installed-packages` | `SourcePackage` `in ["openssl"]`, plus `Version` `in [...]` for a version bucket |
+| 3d, the Kubernetes split | `/inventory` | `Type` `in` the three cluster models, plus `KubernetesVersion` `in [<the versions on that side of 1.33>]` |
+| 3e, PQC alerts | `/alerts` | The alerts link below |
+
+Example: the RSA-2048 bucket of the cloud tab links to `/cbom/cloud-cryptographic-assets?filters=` followed by the URL-encoded form of:
+```json
+[{"key":"$account","id":"def0"},{"key":"BusinessUnits.Name","id":"def13"},
+ {"key":"Type","id":"def7"},{"key":"PqcImpact","id":"def14"},
+ {"key":"AlgorithmKeyLength","id":"akl1","value":{"condition":"in","values":["RSA-2048"]}}]
+```
+And the quantum-vulnerable count links to `/inventory?filters=` followed by the encoded form of:
+```json
+[{"key":"PqcImpact","id":"def14","value":{"condition":"in","values":["Vulnerable"]}}]
+```
+
+> **`IsPrivate` and `IsEncrypted` cannot go in a filter**, here any more than in a `with` clause (see 3b). Link the unencrypted-private-key figure to the workload tab filtered to `Type` `in ["SshKey"]`, and say the split is in the key's detail.
 
 **The PQC alerts link.** `/alerts?viewId=default&filters=<url-encoded JSON array>`. Each clause is `{"key": <field>, "id": <any unique string>, "value": {"condition": <op>, "values": [...]}}`. For open PQC alerts at every severity — which is what the alert count covers — the array is:
 
@@ -468,7 +578,7 @@ All paths below are under `https://app.orcasecurity.io`.
 
 > **Copy each `ui_url` verbatim from the record it belongs to.** Never hand-assemble a control link from the pattern, never edit the control id inside one, and never reuse the link from the line above. A control test's `ui_url` already encodes its own section and side-panel id; retyping it produces links that open the wrong control, or that are malformed and open nothing. Both failures look fine in the text and are only caught by clicking, which is exactly when a reader stops trusting the numbers beside them.
 
-**`run_svl_query` returns no link field**, so build the Discovery URL from the very query that produced the number: gzip the JSON `{"query": <the SVL query>, "queryTitle": "<label>"}`, base64url-encode it, and append it to `https://app.orcasecurity.io/discovery-c?data=`. This is the same encoding Orca uses in `app_url`, so the link lands on exactly the rows that were counted. These are also the queries the user can pin as dashboard widgets.
+**The Discovery fallback**, for a figure no page above can filter to. `run_svl_query` returns no link field, so build the Discovery URL from the very query that produced the number: gzip the JSON `{"query": <the SVL query>, "queryTitle": "<label>"}`, base64url-encode it, and append it to `https://app.orcasecurity.io/discovery-c?data=`. This is the same encoding Orca uses in `app_url`, so the link lands on exactly the rows that were counted. These are also the queries the user can pin as dashboard widgets.
 
 > **Where no path is known, write the console path and stop.** Every destination above has a known path. For anything else, write the console navigation rather than guessing a URL: a deep link that 404s destroys confidence in every number beside it.
 
@@ -480,15 +590,15 @@ Its widgets are: PQC alerts by category, PQC alerts over time, top non-PQC cloud
 
 ## Edge Cases
 
-**No PQC framework enabled.** Not a reason to return nothing — the status and critical items come from the CBOM and the alerts, and that evidence is exactly the case for enabling one. Open with a line naming the situation so a missing score is not read as a perfect one, and put "enable a framework" first under next steps, naming the ones Step 1 found.
+**No PQC framework enabled.** Not a reason to return nothing — the status and critical items come from the CBOM and the alerts, and that evidence is exactly the case for enabling one. Open with a line naming the situation so a missing score is not read as a perfect one, and put "enable a framework" first under next steps, naming the ones Step 1 found, each linked to the framework settings page.
 
 **No PQC framework available either.** Say it is not available to this tenant rather than telling the user to enable something they cannot find, and drop the line.
 
-**No `PqcImpact` data at all.** The tenant likely has no crypto scanning yet. Say so and point at coverage rather than printing zeros — "no exposure" and "no visibility" are opposite conclusions and the distinction is the whole analysis.
+**No `PqcImpact` data at all.** The tenant likely has no crypto scanning yet. Say so and point at coverage, linking the Account Center, rather than printing zeros — "no exposure" and "no visibility" are opposite conclusions and the distinction is the whole analysis.
 
-**One CBOM population empty and another full.** Normal, and worth a line. Cloud cryptographic assets come from configuration scanning; workload artifacts and packages come from workload scanning. An empty workload population usually means the sensor is not deployed, not that the estate has no SSH keys — check Step 2 before reporting it as zero.
+**One CBOM population empty and another full.** Normal, and worth a line. Cloud cryptographic assets come from configuration scanning; workload artifacts and packages come from workload scanning. An empty workload population usually means the sensor is not deployed, not that the estate has no SSH keys — check Step 2 before reporting it as zero, and link the Account Center beside the line.
 
-**No PQC alerts but the CBOM shows vulnerable crypto.** Normal and worth a line: alerts fire on specific risky patterns, while the CBOM inventories everything. Report both without implying they contradict.
+**No PQC alerts but the CBOM shows vulnerable crypto.** Normal and worth a line: alerts fire on specific risky patterns, while the CBOM inventories everything. Report both without implying they contradict, each with its own link: the alerts link with its zero, the CBOM tab with its count.
 
 ## MCP Tools Used
 
