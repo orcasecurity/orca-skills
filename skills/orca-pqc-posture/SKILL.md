@@ -604,7 +604,7 @@ A one-page dashboard holding the same analysis as the chat text. It adds no new 
 - **Write each as a plain `<a href="<ORCA_HOST>/…" target="_blank" rel="noopener">`** with the full absolute URL. The artifact runs in a sandboxed frame, so a relative path, `window.open` or a click handler that navigates does not work; a plain anchor does.
 - **A dataset's `link` is not a link on the page.** In a dashboard type it shows only as the dataset's source, and it points at one page for the whole set. Each figure needs its own anchor, so a drawing that writes a number writes an `<a>` around it, and a chart bar or table row takes its href from the row's `url` column.
 - **The number is the anchor, not only its label.** Linking a bar's name or a table row's item while leaving its count as plain text is the usual way a dashboard ends up looking unlinked. Wrap the value itself in the `<a>`, and the label too where it names something.
-- **A calculated figure links to the population it was calculated from.** A total, a share or a sum (unpatched OpenSSL installs, the quantum-vulnerable percentage, open alerts across severities) has no row and so no `url`. Give the element that draws it the link explicitly: the unpatched share goes to the packages tab filtered to the exact version strings classified as unpatched in 3c, the quantum-vulnerable share to Inventory filtered to `Vulnerable`, the alert total to the open PQC alerts with no `RiskLevel` clause.
+- **A calculated figure links to the population it was calculated from.** A total, a share or a sum (unpatched OpenSSL installs, the quantum-vulnerable percentage, open alerts across severities) has no row and so no `url`. Give the element that draws it the link explicitly: the unpatched share goes to the packages tab filtered to the exact version strings classified as unpatched in 3c, the quantum-vulnerable share to Inventory filtered to `Vulnerable`, the alert total to the open PQC alerts with no `RiskLevel` clause (in a scoped run, to Discovery, see Links).
 - **Each row's `url` filters to that row alone.** An alert-severity bar links to that one severity, not to a critical-and-high list beside a critical-only count. The rule under Links about matching the filter to the number applies row by row.
 - **Make links look like links.** An underline in the border color reads as no link at all. Underline anchors in a visible muted color, thicken it on hover, and use a dotted underline on numbers so figures read as clickable without turning the page blue.
 - **The layout above says nothing about links.** A dashboard built from it can show every figure without one, which is the failure to avoid. Take the layout from it and the links from this list.
@@ -623,7 +623,7 @@ All paths below are under `<ORCA_HOST>` (see Core Facts).
 | Cloud cryptographic assets | The cloud crypto line, and section 3a | `/cbom/cloud-cryptographic-assets` |
 | Workload cryptographic artifacts | The workload line, and section 3b | `/cbom/workload-cryptographic-artifacts` |
 | Cryptography installed packages | The libraries line, and section 3c | `/cbom/cryptography-installed-packages` |
-| PQC alerts | The alert counts | `/alerts` with the filter below |
+| PQC alerts | The alert counts | `/alerts` with the filter below; Discovery in a scoped run |
 | The PQC dashboard | The status section, and again under next steps | `/dashboard/pqc` |
 | A compliance framework | Each framework score | `ui_url` from `get_enabled_compliance_frameworks` |
 | A single failing control | Each item in the detailed analysis | `ui_url` from the control test |
@@ -653,7 +653,7 @@ All paths below are under `<ORCA_HOST>` (see Core Facts).
 | 3b, a reused key | `/cbom/workload-cryptographic-artifacts` | `Sha256Fingerprint` `eq <fingerprint>` |
 | 3c, a library or a version | `/cbom/cryptography-installed-packages` | `SourcePackage` `in` every source package counted (`["openssl","openssl1.0"]` for OpenSSL), plus `Version` `in [...]` for a version bucket |
 | 3d, the Kubernetes split | `/inventory` | `Type` `in` the cluster types counted (never `AzureAksCluster`), plus `KubernetesVersion` `in [<the versions on that side of 1.33>]` |
-| 3e, PQC alerts | `/alerts` | The alerts link below |
+| 3e, PQC alerts | `/alerts`; Discovery in a scoped run | The alerts link below |
 
 Example: the RSA-2048 bucket of the cloud tab links to `/cbom/cloud-cryptographic-assets?filters=` followed by the URL-encoded form of:
 ```json
@@ -703,7 +703,7 @@ Its widgets are: PQC alerts by category, PQC alerts over time, top non-PQC cloud
 
 **One CBOM population empty and another full.** Normal, and worth a line. Cloud cryptographic assets come from configuration scanning; workload artifacts and packages come from workload scanning. An empty workload population usually means workload scanning did not cover the machines (light scans only, or failed full scans), not that the estate has no SSH keys — check Step 2 before reporting it as zero, and link the Account Center beside the line.
 
-**No PQC alerts but the CBOM shows vulnerable crypto.** Normal and worth a line: alerts fire on specific risky patterns, while the CBOM inventories everything. Report both without implying they contradict, each with its own link: the alerts link with its zero, the CBOM tab with its count.
+**No PQC alerts but the CBOM shows vulnerable crypto.** Normal and worth a line: alerts fire on specific risky patterns, while the CBOM inventories everything. Report both without implying they contradict, each with its own link: the alerts link (Discovery in a scoped run) with its zero, the CBOM tab with its count.
 
 ## MCP Tools Used
 
