@@ -55,7 +55,39 @@ Offer three choices in one short message:
 
 Business units come back under `global_filters` and `user_filters`, each with `id`, `name`, `bu_type` and `filter_data` (which holds `cloud_vendor_id` for account-scoped units).
 
-Carry the chosen scope through **every** query that follows: pass it as `accounts` in the compliance tool `filters`, and add the equivalent clause to each SVL query. State the scope in the header so nobody reads a business-unit answer as an organization-wide one.
+Carry the chosen scope through **every** query and every link that follows, in the forms below. State the scope in the header so nobody reads a business-unit answer as an organization-wide one.
+
+**In an SVL query**, AND one of these clauses into the query's own `with`. Both are relationship clauses, so the inner condition goes under `with`, not `values` (a condition under `values` is silently ignored and the query returns the unscoped count):
+```
+// Cloud accounts, by the provider's own account id (CloudAccount.CloudProviderId)
+{"type":"object","keys":["CloudAccount"],"models":["CloudAccount"],"operator":"has",
+ "with":{"type":"str","key":"CloudProviderId","operator":"in","values":["<account id>", ...]}}
+
+// Business units, by name (case-sensitive: names can differ only by case)
+{"type":"object_set","keys":["BusinessUnits"],"models":["BusinessUnit"],"operator":"has",
+ "with":{"type":"str","key":"Name","operator":"in","values":["<business unit name>"]}}
+```
+They work on every model this skill queries: `Inventory`, the workload models, `InstalledPackage`, `Alert` and the cluster models. A worked example, the RSA keys under 2048 bits in one business unit:
+```
+run_svl_query:
+  query: {"type":"object_set","models":["SshKey"],
+          "with":{"type":"operation","operator":"and","values":[
+            {"key":"KeyType","type":"str","operator":"in","values":["RSA"]},
+            {"key":"KeyLength","type":"int","operator":"lt","values":[2048]},
+            {"type":"object_set","keys":["BusinessUnits"],"models":["BusinessUnit"],"operator":"has",
+             "with":{"type":"str","key":"Name","operator":"in","values":["Payments"]}}]}}
+  group_by: ["KeyFileName"]
+  order_by: ["-COUNT"]
+  limit: 200
+```
+
+**In the compliance tools**, `filters.accounts` takes the provider's account ids (the same `CloudProviderId` values), not Orca's account UUIDs, which return nothing. These tools have no business-unit filter: a `business_units` key is ignored and returns organization-wide results. For a business unit whose `filter_data` holds `cloud_vendor_id`, pass those ids as `accounts`. For any other business unit (one defined by provider, tags or a combination), report the framework scores as organization-wide and say so on the compliance line.
+
+**In a link**, give the CBOM tab's default filter a value instead of leaving it empty (see Links):
+- Accounts: `{"key":"$account","id":"def0","value":{"selection":{"<provider>":["<account id>"]}}}`, with the provider as Orca names it (`aws`, `gcp`, `azure`…).
+- Business unit: `{"key":"BusinessUnits.Name","id":"def13","value":{"condition":"in","values":["<business unit name>"]}}`.
+
+Before reporting a scoped run, compare one scoped count with the same query unscoped. If they are equal on a scope that should be smaller, the scope clause did not apply.
 
 ## Core Facts
 
@@ -65,7 +97,7 @@ Stable properties of the Orca data model — rely on them rather than rediscover
 - **PQC alerts** carry the label **`PQC`**.
 - **The CBOM has three tabs, and they are three different models.** `Orca Console → Explore → CBOM` presents **Cloud Cryptographic Assets**, **Workload Cryptographic Artifacts** and **Cryptography Installed Packages**. There is no CBOM MCP tool; query each model directly and link to the page.
 - **The PQC dashboard** is a ready-made view of this data at `/dashboard/pqc`. Link to it rather than rebuilding it in text.
-- **PQC frameworks are plural.** Six are available today — the Orca PQC framework, NIST FIPS 203, 204 and 205, CNSA 2.0, and the EU Cyber Resilience Act — and more are planned. Resolve them all (Step 1); never assume there is one.
+- **PQC frameworks are plural.** Five are available today — the Orca PQC framework, NIST FIPS 203, 204 and 205, and CNSA 2.0 — and more are planned. Resolve them all (Step 1); never assume there is one. The EU Cyber Resilience Act is related but broad, and stays out of the PQC totals (Step 1).
 
 | CBOM tab | Page | Model | Crypto fields |
 |---|---|---|---|
@@ -119,13 +151,15 @@ There is more than one, and they are all released. Resolve against `get_enabled_
 | `nist_fips_204` | NIST FIPS 204 | ML-DSA — digital signatures |
 | `nist_fips_205` | NIST FIPS 205 | SLH-DSA — hash-based signatures |
 | `cnsa_2.0` | US Commercial National Security Algorithm Suite 2.0 | NSA requirements for national security systems |
-| `cyber_resilience_act` | EU Cyber Resilience Act | EU product security obligations |
+| `cyber_resilience_act` | EU Cyber Resilience Act | EU product security obligations. **Not a PQC framework:** see below |
 
 Also match any framework whose name contains `post quantum`, `post-quantum`, `pqc`, `ml-kem`, `ml-dsa`, `slh-dsa`, `fips 203`, `fips 204`, `fips 205` or `cnsa`, so a framework that ships after this was written is still found.
 
 > **Do not match on the bare word `quantum`, and do not match on `cyber resilience` alone.** "Cyber Resilience" appears in unrelated frameworks — India's SEBI CSCRF, for one — and sweeping them in puts a user's securities-regulator obligations into a crypto migration report. Match the EU CRA by its ID.
 
 **Report every enabled one, and name every available one that is not enabled.** Do not pick a "primary" or collapse several scores into one.
+
+> **Leave the EU Cyber Resilience Act out of the PQC totals.** It covers product security as a whole, and almost none of its controls are about cryptography, so its score and its hundreds of failing controls would drown the PQC results. If it is enabled, give it one line under Compliance, marked as broader than PQC, and do not fetch its failing controls or rank anything from it.
 
 > **`get_enabled_compliance_frameworks` is the authority on what is enabled.** Build the "available to enable" list only from candidates whose `id` is absent from the enabled results, whatever the recommendation response's own `active` flag says. If nothing survives, say nothing — never explain in the report which tool returned what.
 
@@ -144,10 +178,17 @@ run_svl_query:
 
 Two coverage gaps change what the analysis means, and both are invisible unless you look:
 
-- **Sensor-based detection.** Workload cryptographic artifacts and installed packages come from workload scanning. Accounts scanned without it return cloud configuration crypto only — which is exactly the gap that hides the weak SSH keys and old libraries.
+- **Workload scanning.** SSH keys, key files and installed packages come from agentless workload scanning (side scanning), which reads each machine's disk. A VM that got only a light scan, whose last full scan failed, or that was never scanned contributes no keys and no packages. Check it per VM:
+  ```
+  run_svl_query:
+    query: {"type":"object_set","models":["Vm"]}
+    group_by: ["OrcaLastScanStatus.ScanType","OrcaLastScanStatus.ScanResult"]
+    limit: 20
+  ```
+  `Full Scan` with `Pass` is covered. `Light Scan`, `Fail`, or no status at all (`null`) is not. Report the uncovered count, as in *"22 VMs had only a light scan and 5 failed their last full scan, so their keys and packages are not in these numbers."* To list the uncovered VMs, filter on the relationship with the condition under `with` (as in Step 0's scope clauses); a condition under `values` is silently ignored. The Orca sensor is not what collects keys and packages; it adds runtime reachability for packages (3c), so do not blame missing keys or packages on a missing sensor.
 - **AppSec / code repositories.** These appear under the `shiftleft` provider. PQC labels apply to code findings too, so a tenant with no `shiftleft` accounts is missing crypto in source, dependencies and CI entirely.
 
-If either is absent, say so in the status section, with a link to the page where it gets fixed — for example *"No [code repositories](https://app.orcasecurity.io/shift-left/code-repositories) onboarded, so crypto in source and dependencies is not covered."* A missing sensor links to the [Account Center](https://app.orcasecurity.io/account/cloud-accounts). Do not report a clean number from a half-covered estate without that line.
+If either gap exists, say so in the status section, with a link to the page where it gets fixed — for example *"No [code repositories](https://app.orcasecurity.io/shift-left/code-repositories) onboarded, so crypto in source and dependencies is not covered."* Uncovered VMs link to the [Account Center](https://app.orcasecurity.io/account/cloud-accounts), where scanning is configured per account. Do not report a clean number from a half-covered estate without that line.
 
 ## Step 3: Gather the numbers
 
@@ -323,25 +364,36 @@ Version strings are distribution-specific (`1.0.2k-24.amzn2.0.2`, `3.3.5-3.azl3`
 - **OpenSSL 1.0.x** — 1.0.1 reached end of life in December 2016, 1.0.2 in December 2019. No TLS 1.3, and no path to hybrid post-quantum key exchange. These are not a 2030 problem; they are unsupported software handling live traffic.
 - **OpenSSL 1.1.1** — end of life September 2023, no TLS 1.3 PQ hybrid support.
 - **OpenSSL 3.0 to 3.4** — also end of life: 3.0 (the old LTS) in September 2026, 3.1 in March 2025, 3.2 in November 2025, 3.3 in April 2026, 3.4 in October 2026. Do not call these "supported" because they are 3.x.
-- **OpenSSL 3.5** — the current LTS, supported until April 2030, and the first release with ML-KEM, ML-DSA and SLH-DSA built in. **This is the minimum target.** Count everything below it as end of life or a migration blocker.
+- **OpenSSL 3.5** — the current LTS, supported until April 2030, and the first release with ML-KEM, ML-DSA and SLH-DSA built in. **This is the minimum target** for post-quantum readiness.
 - **Later releases** (3.6 and the 4.x line) — non-LTS, each supported for about 13 months; 3.6 ended in November 2026.
 
 These dates move. Check the [OpenSSL release strategy](https://openssl-library.org/policies/releasestrat/) or [endoflife.date](https://endoflife.date/openssl) when a run's date is past one of them, rather than trusting this list.
+
+> **Upstream end of life is not the same as unpatched.** Linux distributions backport security fixes to the OpenSSL they ship for as long as the distribution release is supported: Ubuntu 22.04 and 24.04 ship OpenSSL 3.0.x and still receive security updates for it. So classify each install by **its distribution release's support**, not by the upstream dates above. Read the distribution from the `PURL` (`pkg:deb/ubuntu/…`, `pkg:deb/debian/…`, `pkg:rpm/amzn/…`, `pkg:rpm/azurelinux/…`) and the release from the version suffix (`deb9u2` is Debian 9, `amzn2` Amazon Linux 2, `el8` RHEL 8, `azl3` Azure Linux 3; for Ubuntu, the upstream version identifies the release). Then check that release's support on [endoflife.date](https://endoflife.date). The host's own `OsEndOfSupport` field on `Vm` gives the same answer for a named machine.
+>
+> - **Distribution release out of support** — unpatched. Rank 1: broken today.
+> - **Distribution release still supported, OpenSSL below 3.5** — patched, but it cannot offer the post-quantum algorithms. Rank 4: a crypto-agility blocker.
+> - **Release not identifiable** from the PURL and version — report it as support unknown, rank it 4, and say so in the detailed analysis rather than guessing rank 1.
 
 `ReachabilityStatus` separates a library that is actually loaded from one merely present on disk. Where it is populated, say so — a reachable EOL library outranks a dormant one.
 
 ### 3d. Kubernetes PQ key exchange
 
-Managed clusters at **1.33 or later** can negotiate hybrid post-quantum key exchange; earlier versions cannot, whatever else is configured. This mirrors a PQC dashboard widget.
+Clusters at **1.33 or later** can negotiate hybrid post-quantum key exchange; earlier versions cannot, whatever else is configured. This mirrors the PQC dashboard's clusters widget and uses its cluster list:
 
 ```
 run_svl_query:
   query: {"type":"object_set",
-          "models":["AwsEksCluster","GcpGkeCluster","AzureAksCluster"],
-          "with":{"key":"KubernetesVersion","type":"str","operator":"exists"}}
-  group_by: ["KubernetesVersion"]
-  limit: 50
+          "models":["AliCloudAckCluster","AwsEksCluster","Cluster","GcpGkeCluster",
+                    "K8sSelfManagedCluster","LinodeLkeCluster","OciOkeCluster","TencentCloudTkeCluster"],
+          "with":{"type":"operation","operator":"and","values":[
+            {"key":"KubernetesVersion","type":"str","operator":"exists"},
+            {"key":"Type","type":"str","operator":"not_in","values":["AzureAksCluster"]}]}}
+  group_by: ["Type","KubernetesVersion"]
+  limit: 100
 ```
+
+> **AKS is excluded, at every version.** Azure's managed API servers do not use post-quantum key exchange: an AKS 1.37 cluster refused the hybrid groups and fell back to classical X25519 in testing. The dashboard widget excludes AKS for the same reason, and the generic `Cluster` model returns AKS clusters too, which is why the clause excludes them by type. If the tenant has AKS clusters, count them separately and report them in one line as unable to do PQ key exchange until Azure ships it, not as a version upgrade the customer can make.
 
 Report it as the split — how many clusters can do PQ key exchange and how many cannot — rather than a version list.
 
@@ -379,6 +431,8 @@ get_compliance_framework_control_tests:
 
 > **The response returns 50 controls unless the limit is raised.** `filters` passes extra keys through. Always compare `len(tests)` against `total_count` and raise the limit if they differ — a truncated list looks exactly like a complete one.
 
+**Rank only the controls about cryptography.** A control belongs in "What to fix first" when its `rule` tests an algorithm, key type or key length, a cipher suite, a TLS or SSL version, encryption in transit, a certificate, or key rotation. In the Orca PQC framework that is sections **PQC-1** (weak algorithms), **PQC-2** (TLS and transport) and **PQC-4** (key lifecycle and certificates), read from `category`. Sections **PQC-3** (encryption-at-rest governance: customer-managed keys, BYOK, HSM) and **PQC-5** (secrets and credential exposure) are mostly key governance and secrets hygiene, not cryptographic strength: give their failing counts in one line each, and rank one of their controls only when its own `rule` tests one of the properties above. NIST FIPS 203, 204 and 205 and CNSA 2.0 are about cryptography throughout.
+
 Useful fields on a control test: `rule`, `description`, `recommendation`, `remediation_console`, `remediation_cli`, `asset_types`, `failed_assets`, `total_assets`, `access`, `impact`, `category`, `ui_url`, and the `*_alerts` severity counts.
 
 ### Two rules about zero
@@ -391,10 +445,10 @@ Useful fields on a control test: `rule`, `description`, `recommendation`, `remed
 
 Rank by, in order:
 
-1. **Classically broken already** — RSA below 2048 bits, SHA-1, TLS 1.0/1.1, end-of-life cryptography libraries (for OpenSSL, anything below 3.5). Count only real keys here, not the bundled test and sample keys separated in 3b. Not a quantum problem; a today problem. This is where sections 3b and 3c usually land, and it is why they are not optional.
+1. **Classically broken already** — RSA below 2048 bits, SHA-1, TLS 1.0/1.1, cryptography libraries that no longer get security fixes (for OpenSSL, an install whose distribution release is out of support; see 3c). Count only real keys here, not the bundled test and sample keys separated in 3b. Not a quantum problem; a today problem. This is where sections 3b and 3c usually land, and it is why they are not optional.
 2. **Harvest now, decrypt later** — traffic an adversary can record today and decrypt once a quantum computer exists. Transport without forward secrecy (RSA key exchange), unencrypted connections, and anything carrying data that must stay confidential past 2030.
 3. **The 2030 migration** — NIST IR 8547 deprecates classical public-key cryptography in **2030** and disallows it in **2035**. CNSA 2.0 sets earlier, per-category dates for national security systems. This is the bulk RSA-2048 population.
-4. **Crypto-agility blockers** — keys that cannot be rotated, platform-managed keys that cannot be re-pointed, libraries too old to ever offer PQ algorithms. These do not expose anything by themselves; they prevent every fix above from being possible.
+4. **Crypto-agility blockers** — keys that cannot be rotated, platform-managed keys that cannot be re-pointed, libraries too old to ever offer PQ algorithms (OpenSSL below 3.5 on a distribution release that is still supported), and clusters on a platform that cannot do PQ key exchange (AKS). These do not expose anything by themselves; they prevent every fix above from being possible.
 
 Within a rank, order by exposure and by breadth — how many assets one change clears.
 
@@ -421,7 +475,7 @@ A short paragraph in plain language saying where the organization stands, then t
 Lead with the cryptography, not the framework:
 
 - **The crypto estate** — the three CBOM populations with their counts: cloud cryptographic assets, workload cryptographic artifacts, cryptography library installs. One line each, each linked.
-- **Classically broken crypto** — RSA below 2048, end-of-life libraries, TLS 1.0/1.1. Put this high: it is the part that is breakable today.
+- **Classically broken crypto** — RSA below 2048, unpatched cryptography libraries (see 3c), TLS 1.0/1.1. Put this high: it is the part that is breakable today.
 - **Quantum exposure** — the `PqcImpact` split. This is the only place the words quantum-vulnerable, quantum-weakened and quantum-resistant appear.
 - **Post-quantum adoption** — how much of the estate already runs a PQ algorithm, and the Kubernetes PQ key-exchange split.
 - **Open PQC alerts**, with the severity split.
@@ -521,7 +575,7 @@ A one-page dashboard holding the same analysis as the chat text. It adds no new 
 **Layout, top to bottom:**
 
 1. **Header.** Title "Post-Quantum Cryptography Posture". Under it a subline: scope · cloud accounts and providers · date. Then a two- or three-sentence takeaway paragraph with its key figures inline.
-2. **Four headline tiles.** Each has a label, one large figure and a short caption. Pick the four figures that lead section 2. Mark the captions of anything breakable today (unencrypted private keys, RSA-1024, end-of-life OpenSSL) in the danger color.
+2. **Four headline tiles.** Each has a label, one large figure and a short caption. Pick the four figures that lead section 2. Mark the captions of anything breakable today (unencrypted private keys, RSA-1024, unpatched OpenSSL) in the danger color.
 3. **What to fix first.** A table of the five ranked items from Step 4: the item, its count and why it ranks there. Add a one-line "Quick win" note under it when one exists.
 4. **The crypto estate.** A two-column grid of cards: SSH key strength, OpenSSL by release line (end-of-life lines marked), workload cryptographic artifacts and cryptography libraries. Each card has an `h3`, a one-line note saying what to read from it, and a bar chart.
 5. **Quantum exposure.** The same grid: cloud assets by quantum impact, cloud cryptographic assets by algorithm, Kubernetes clusters that can or cannot do hybrid PQ key exchange, and a table of the most-reused SSH key fingerprints.
@@ -562,7 +616,7 @@ All paths below are under `https://app.orcasecurity.io`.
 | A single failing control | Each item in the detailed analysis | `ui_url` from the control test |
 | A specific number | Any count in the analysis | The CBOM tab or Inventory page with a `filters` parameter, below; Discovery only as the fallback |
 | One asset, account, cluster or image | A named asset in the detailed analysis, a reused key's host, a cluster on an old version | The record's `ui_url`, `/inventory/<asset_id>` |
-| Connected cloud accounts | The account count in the opening line, a missing sensor | `/account/cloud-accounts` (Account Center) |
+| Connected cloud accounts | The account count in the opening line, VMs not covered by workload scanning | `/account/cloud-accounts` (Account Center) |
 | Code repositories | The coverage gap when no `shiftleft` accounts exist | `/shift-left/code-repositories` |
 | A framework that is not enabled | Each one named under Compliance, and the "enable a framework" offer | `/modules/compliance-frameworks-settings?search=<URL-encoded name>` |
 
@@ -570,7 +624,7 @@ All paths below are under `https://app.orcasecurity.io`.
 
 - **A clause** is `{"key": <field>, "id": <id>, "value": {"condition": <op>, "values": [...]}}`. Use the predefined id where the field has one (`$account` `def0`, `Type` `def7`, `BusinessUnits.Name` `def13`, `PqcImpact` `def14`) and any unique short string otherwise.
 - **Conditions:** `in` for a list of string values, `eq` for one value or a boolean, `lt` / `lte` / `gt` / `gte` for a number such as `KeyLength`. Values are the exact strings the grouped query returned (`RSA-2048`, `Vulnerable`), never retyped or re-cased.
-- **On a CBOM tab, also include that tab's default filters**, as `{"key", "id"}` with no `value`, ahead of your own. The page normally writes them into the URL itself, and leaving them out can drop them from the filter bar:
+- **On a CBOM tab, also include that tab's default filters**, as `{"key", "id"}` with no `value`, ahead of your own. In a scoped run, the `$account` or `BusinessUnits.Name` default carries the scope's value instead (see Step 0), so the page opens on the same population the query counted. The page normally writes them into the URL itself, and leaving them out can drop them from the filter bar:
   - Cloud: `$account` `def0`, `BusinessUnits.Name` `def13`, `Type` `def7`, `PqcImpact` `def14`
   - Workload: `$account` `def0`, `BusinessUnits.Name` `def13`, `PqcImpact` `def14`
   - Packages: `$account` `def0`, `BusinessUnits.Name` `def13`, `Name` (any id)
@@ -585,7 +639,7 @@ All paths below are under `https://app.orcasecurity.io`.
 | 3b, a workload model or key strength | `/cbom/workload-cryptographic-artifacts` | `Type` `in ["SshKey"]`, plus `KeyType` and `KeyLength` as counted |
 | 3b, a reused key | `/cbom/workload-cryptographic-artifacts` | `Sha256Fingerprint` `eq <fingerprint>` |
 | 3c, a library or a version | `/cbom/cryptography-installed-packages` | `SourcePackage` `in ["openssl"]`, plus `Version` `in [...]` for a version bucket |
-| 3d, the Kubernetes split | `/inventory` | `Type` `in` the three cluster models, plus `KubernetesVersion` `in [<the versions on that side of 1.33>]` |
+| 3d, the Kubernetes split | `/inventory` | `Type` `in` the cluster types counted (never `AzureAksCluster`), plus `KubernetesVersion` `in [<the versions on that side of 1.33>]` |
 | 3e, PQC alerts | `/alerts` | The alerts link below |
 
 Example: the RSA-2048 bucket of the cloud tab links to `/cbom/cloud-cryptographic-assets?filters=` followed by the URL-encoded form of:
@@ -632,7 +686,7 @@ Its widgets are: PQC alerts by category, PQC alerts over time, top non-PQC cloud
 
 **No `PqcImpact` data at all.** The tenant likely has no crypto scanning yet. Say so and point at coverage, linking the Account Center, rather than printing zeros — "no exposure" and "no visibility" are opposite conclusions and the distinction is the whole analysis.
 
-**One CBOM population empty and another full.** Normal, and worth a line. Cloud cryptographic assets come from configuration scanning; workload artifacts and packages come from workload scanning. An empty workload population usually means the sensor is not deployed, not that the estate has no SSH keys — check Step 2 before reporting it as zero, and link the Account Center beside the line.
+**One CBOM population empty and another full.** Normal, and worth a line. Cloud cryptographic assets come from configuration scanning; workload artifacts and packages come from workload scanning. An empty workload population usually means workload scanning did not cover the machines (light scans only, or failed full scans), not that the estate has no SSH keys — check Step 2 before reporting it as zero, and link the Account Center beside the line.
 
 **No PQC alerts but the CBOM shows vulnerable crypto.** Normal and worth a line: alerts fire on specific risky patterns, while the CBOM inventories everything. Report both without implying they contradict, each with its own link: the alerts link with its zero, the CBOM tab with its count.
 
