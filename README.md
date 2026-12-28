@@ -1614,7 +1614,7 @@ A post-quantum readiness **analysis** answering "what is the current status of o
 
 **Features:**
 - Scopes the analysis first — whole organization, named business units, or named cloud accounts
-- Reads all three CBOM tabs, not just cloud assets: `Inventory`, `SshKey` and `InstalledPackage`. Cloud assets are usually the smallest population, and the other two are where classically broken crypto lives — RSA-1024 keys, end-of-life OpenSSL
+- Reads all three CBOM tabs, not just cloud assets: cloud cryptographic assets, workload cryptographic artifacts and installed cryptography packages. Cloud assets are usually the smallest population, and the other two are where classically broken crypto lives — RSA-1024 keys, unpatched OpenSSL
 - Resolves every PQC framework, not just Orca's: NIST FIPS 203/204/205 and CNSA 2.0, by ID and by name. The EU Cyber Resilience Act is broader than PQC and kept out of the PQC totals
 - Keeps the crypto inventory separate from the `PqcImpact` classification, so crypto assets without a PQC impact are not dropped
 - Reports Kubernetes PQ key-exchange readiness — clusters at 1.33+ can negotiate hybrid post-quantum key exchange; earlier ones cannot
