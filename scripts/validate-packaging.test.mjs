@@ -127,3 +127,9 @@ test("allows coordinated version changes", (t) => {
   const result = validate(directory);
   assert.equal(result.status, 0, result.stdout + result.stderr);
 });
+
+test("rejects a README skill link without a matching skill folder", (t) => {
+  const directory = fixture(t);
+  fs.rmSync(path.join(directory, "skills/orca-alert-triage"), { recursive: true });
+  expectFailure(directory, /README links to skills\/orca-alert-triage\/ but skills\/orca-alert-triage does not exist/);
+});

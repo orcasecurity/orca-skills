@@ -1,7 +1,7 @@
 name: CI
 
 # Every pull request that touches the security-engineer plugin, and nothing
-# else. The other 16 skills in this repo are plain Markdown with no runtime, so
+# else. The other 24 skills in this repo are plain Markdown with no runtime, so
 # a typo fix in a SKILL.md has no business running a five-version Python matrix.
 #
 # What CI can own is everything that runs without a token or a network: the unit
