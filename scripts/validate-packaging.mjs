@@ -118,6 +118,25 @@ function validateReadme() {
   expect(readme.includes("Claude examples use slash commands"), "README must explain Claude slash commands vs Codex natural language");
 }
 
+function validateReadmeSkillLinks() {
+  const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
+  const skillsRoot = path.join(root, "skills");
+  if (!fs.existsSync(skillsRoot)) return; // validateSkillFolders already reports the missing directory
+  const skillNames = new Set(
+    fs
+      .readdirSync(skillsRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name),
+  );
+  // Guard only the README -> skills/ direction: the packaging tests
+  // deliberately allow a new skill folder before the README catches up
+  // (see "discovers new skills without a hardcoded count").
+  const referenced = new Set([...readme.matchAll(/\]\(skills\/([a-z0-9-]+)\//g)].map((match) => match[1]));
+  for (const name of referenced) {
+    expect(skillNames.has(name), `README links to skills/${name}/ but skills/${name} does not exist`);
+  }
+}
+
 function validateContributorDocs() {
   const contributing = fs.readFileSync(path.join(root, "CONTRIBUTING.md"), "utf8");
   expect(contributing.includes("npm test"), "CONTRIBUTING must document the repository validation command");
@@ -135,6 +154,7 @@ expect(!fs.existsSync(path.join(root, "plugins/orca-skills")), "plugins/orca-ski
 validateCodexMarketplace();
 validateClaudeMarketplace();
 validateReadme();
+validateReadmeSkillLinks();
 validateContributorDocs();
 
 if (errors.length > 0) {
