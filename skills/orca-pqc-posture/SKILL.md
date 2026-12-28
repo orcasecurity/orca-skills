@@ -604,7 +604,7 @@ A one-page dashboard holding the same analysis as the chat text. It adds no new 
 - **Write each as a plain `<a href="<ORCA_HOST>/…" target="_blank" rel="noopener">`** with the full absolute URL. The artifact runs in a sandboxed frame, so a relative path, `window.open` or a click handler that navigates does not work; a plain anchor does.
 - **A dataset's `link` is not a link on the page.** In a dashboard type it shows only as the dataset's source, and it points at one page for the whole set. Each figure needs its own anchor, so a drawing that writes a number writes an `<a>` around it, and a chart bar or table row takes its href from the row's `url` column.
 - **The number is the anchor, not only its label.** Linking a bar's name or a table row's item while leaving its count as plain text is the usual way a dashboard ends up looking unlinked. Wrap the value itself in the `<a>`, and the label too where it names something.
-- **A calculated figure links to the population it was calculated from.** A total, a share or a sum (unpatched OpenSSL installs, the quantum-vulnerable percentage, open alerts across severities) has no row and so no `url`. Give the element that draws it the link explicitly: the unpatched share goes to the packages tab filtered to the exact version strings classified as unpatched in 3c, the quantum-vulnerable share to Inventory filtered to `Vulnerable`, the alert total to the open PQC alerts with no `RiskLevel` clause (in a scoped run, to Discovery, see Links).
+- **A calculated figure links to the population it was calculated from.** A total, a share or a sum (unpatched OpenSSL installs, the quantum-vulnerable percentage, open alerts across severities) has no row and so no `url`. Give the element that draws it the link explicitly: the unpatched share goes to the packages tab filtered to the exact version strings classified as unpatched in 3c (when a string is also on a supported release, follow the shared-version rule under Links), the quantum-vulnerable share to Inventory filtered to `Vulnerable`, the alert total to the open PQC alerts with no `RiskLevel` clause (in a scoped run, to Discovery, see Links).
 - **Each row's `url` filters to that row alone.** An alert-severity bar links to that one severity, not to a critical-and-high list beside a critical-only count. The rule under Links about matching the filter to the number applies row by row.
 - **Make links look like links.** An underline in the border color reads as no link at all. Underline anchors in a visible muted color, thicken it on hover, and use a dotted underline on numbers so figures read as clickable without turning the page blue.
 - **The layout above says nothing about links.** A dashboard built from it can show every figure without one, which is the failure to avoid. Take the layout from it and the links from this list.
@@ -668,6 +668,8 @@ And the quantum-vulnerable count links to `/inventory?filters=` followed by the 
 
 > **`IsPrivate` and `IsEncrypted` cannot go in a filter**, here any more than in a `with` clause (see 3b). Link the unencrypted-private-key figure to the workload tab filtered to `Type` `in ["SshKey"]`, and say the split is in the key's detail.
 
+**Shared OpenSSL versions.** The same version string can ship on both a supported and an unsupported distribution release, and a `SourcePackage` plus `Version` link then lists both. Group that version by `PURL` to separate them, and link the unpatched count to Discovery, built from a query that also filters on the unpatched `PURL` values. If the `PURL` does not separate them either, count those installs as support unknown (see 3c), not as unpatched.
+
 **The PQC alerts link.** `/alerts?viewId=default&filters=<url-encoded JSON array>`. Each clause is `{"key": <field>, "id": <any unique string>, "value": {"condition": <op>, "values": [...]}}`. For open PQC alerts at every severity — which is what the alert count covers — the array is:
 
 ```json
@@ -675,7 +677,7 @@ And the quantum-vulnerable count links to `/inventory?filters=` followed by the 
  {"key":"Labels","id":"pqc1","value":{"condition":"any_match/in","values":["PQC"]}}]
 ```
 
-In a scoped run this array is not enough: it opens every open PQC alert in the organization. Link a scoped alert count to Discovery instead, built from the scoped query as described under the Discovery fallback.
+In a scoped run this array is not enough: it opens every open PQC alert in the organization. Link a scoped alert count to Discovery instead, built from the scoped query as described under the Discovery fallback. A grouped query covers every severity, so for a single severity (a row, a chart bar or a subset) remove the `group_by` and add that `RiskLevel` clause to the query before encoding it.
 
 > **Match the link's filter to the number beside it.** A link that filters to critical, high and medium sits happily next to a total that includes low and informational, and opens on a smaller list than the figure promised. If the text gives one number for all open PQC alerts, the link carries no `RiskLevel` clause; if it gives a severity subset, the link filters to exactly that subset.
 
